@@ -1,18 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- GitHub-dark palette taken from the AnimeTV site design spec, adapted for TV. -->
-    <color name="bg_0">#0B0F14</color>
+    <!-- Deep cinematic palette inspired by AnimeTV Fork, adapted for Fire TV. -->
+    <color name="bg_0">#080B10</color>
     <color name="bg_1">#0D1117</color>
-    <color name="surface">#161B22</color>
-    <color name="surface_high">#21262D</color>
-    <color name="border">#30363D</color>
-    <color name="text">#E6EDF3</color>
-    <color name="text_soft">#C9D1D9</color>
-    <color name="muted">#8B949E</color>
+    <color name="surface">#141A22</color>
+    <color name="surface_high">#1E2631</color>
+    <color name="border">#2C3542</color>
+    <color name="text">#F2F5F9</color>
+    <color name="text_soft">#D3DAE3</color>
+    <color name="muted">#8F9BAC</color>
     <color name="primary">#58A6FF</color>
-    <color name="green">#238636</color>
-    <color name="green_focus">#2EA043</color>
-    <color name="green_stroke">#56D364</color>
+    <color name="vlc_orange">#FF8800</color>
+    <color name="vlc_orange_soft">#CCFF8800</color>
+    <color name="star_gold">#F5C518</color>
+    <color name="green">#4B8F36</color>
+    <color name="green_focus">#5CB044</color>
+    <color name="green_stroke">#A8F090</color>
     <color name="dub">#8957E5</color>
     <color name="sub">#2F81F7</color>
     <color name="danger">#F85149</color>

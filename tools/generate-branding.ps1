@@ -5,9 +5,10 @@
 .DESCRIPTION
     Draws a 1024 px master icon with GDI+ and downsamples it to every Android mipmap
     density, plus the round variant used by launchers that ask for it. The Fire TV
-    banner is drawn at 1280x720 and exported at 640x360 for `drawable-nodpi/banner.png`
-    (Fire TV spec is 320x180 px; 640x360 keeps it crisp on 1080p panels while keeping
-    the 16:9 aspect ratio).
+    banner is drawn at 1280x720 and exported opaque (no alpha) to
+    `drawable-nodpi/banner.png`: Fire TV uses this 16:9 image as the app tile in its
+    launcher, Appstore library and grid (Amazon's Fire TV UI icon spec: 1280x720 PNG,
+    no transparency).
 
     Requires Windows PowerShell 5.1+ (System.Drawing). Re-run after tweaking colours:
 
@@ -262,6 +263,66 @@ public static class AnimeStreamBrand
         return RenderBanner(width, height);
     }
 
+    /// <summary>
+    /// Saves an opaque 24 bpp PNG (no alpha channel) suitable for Fire TV tiles/banners.
+    /// Applies a light 4x4 ordered dither to avoid visible banding on dark TV gradients.
+    /// </summary>
+    public static void SaveOpaquePng(Bitmap src, int width, int height, string path)
+    {
+        using (var scaled = new Bitmap(width, height, PixelFormat.Format32bppArgb))
+        using (var dst = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+        {
+            using (var g = Graphics.FromImage(scaled))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                using (var attrs = new ImageAttributes())
+                {
+                    attrs.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(src, new Rectangle(0, 0, width, height), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, attrs);
+                }
+            }
+            var rect = new Rectangle(0, 0, width, height);
+            var sData = scaled.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var dData = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int sStride = sData.Stride;
+                int dStride = dData.Stride;
+                var sBuf = new byte[Math.Abs(sStride) * height];
+                var dBuf = new byte[Math.Abs(dStride) * height];
+                System.Runtime.InteropServices.Marshal.Copy(sData.Scan0, sBuf, 0, sBuf.Length);
+                int[] bayer = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+                for (int y = 0; y < height; y++)
+                {
+                    int sRow = y * sStride;
+                    int dRow = y * dStride;
+                    int bRow = (y & 3) << 2;
+                    for (int x = 0; x < width; x++)
+                    {
+                        int si = sRow + x * 4;
+                        int di = dRow + x * 3;
+                        int n = bayer[bRow + (x & 3)] - 8;
+                        int dither = n > 0 ? 1 : (n < -4 ? -1 : 0);
+                        dBuf[di]     = (byte)Math.Max(0, Math.Min(255, sBuf[si]     + dither));
+                        dBuf[di + 1] = (byte)Math.Max(0, Math.Min(255, sBuf[si + 1] + dither));
+                        dBuf[di + 2] = (byte)Math.Max(0, Math.Min(255, sBuf[si + 2] + dither));
+                    }
+                }
+                System.Runtime.InteropServices.Marshal.Copy(dBuf, 0, dData.Scan0, dBuf.Length);
+            }
+            finally
+            {
+                scaled.UnlockBits(sData);
+                dst.UnlockBits(dData);
+            }
+            dst.Save(path, ImageFormat.Png);
+        }
+    }
+
     public static void SavePng(Bitmap src, int width, int height, string path)
     {
         using (var dst = new Bitmap(width, height, PixelFormat.Format32bppArgb))
@@ -300,10 +361,12 @@ $densities = [ordered]@{
     "xxxhdpi" = 192
 }
 
-$masterRounded = New-Object System.Drawing.Bitmap(1024, 1024, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$mg = [System.Drawing.Graphics]::FromImage($masterRounded)
-$mg.Clear([System.Drawing.Color]::Transparent)
-[AnimeStreamBrand]::DrawIcon($mg, 0, 0, 1024, "rounded", 1.22)
+$masterSquare = New-Object System.Drawing.Bitmap(1024, 1024, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$mg = [System.Drawing.Graphics]::FromImage($masterSquare)
+$mg.Clear([System.Drawing.Color]::FromArgb(255, 10, 14, 20))
+# Full-bleed opaque square: optimal for Fire TV sideloaded app tiles (no transparent corners).
+# API 26+ launchers still apply their own mask via mipmap-anydpi-v26/ic_launcher.xml.
+[AnimeStreamBrand]::DrawIcon($mg, 0, 0, 1024, "square", 1.16)
 $mg.Dispose()
 
 $masterRound = New-Object System.Drawing.Bitmap(1024, 1024, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -315,12 +378,12 @@ $mr.Dispose()
 foreach ($d in $densities.GetEnumerator()) {
     $dir = Join-Path $ResDir ("mipmap-" + $d.Key)
     Ensure-Dir $dir
-    [AnimeStreamBrand]::SavePng($masterRounded, $d.Value, $d.Value, (Join-Path $dir "ic_launcher.png"))
+    [AnimeStreamBrand]::SaveOpaquePng($masterSquare, $d.Value, $d.Value, (Join-Path $dir "ic_launcher.png"))
     [AnimeStreamBrand]::SavePng($masterRound, $d.Value, $d.Value, (Join-Path $dir "ic_launcher_round.png"))
 }
 
-[AnimeStreamBrand]::SavePng($masterRounded, 512, 512, (Join-Path $BrandingDir "ic_launcher-512.png"))
-[AnimeStreamBrand]::SavePng($masterRounded, 1024, 1024, (Join-Path $BrandingDir "ic_launcher-1024.png"))
+[AnimeStreamBrand]::SaveOpaquePng($masterSquare, 512, 512, (Join-Path $BrandingDir "ic_launcher-512.png"))
+[AnimeStreamBrand]::SaveOpaquePng($masterSquare, 1024, 1024, (Join-Path $BrandingDir "ic_launcher-1024.png"))
 
 # ---------------------------------------------------------------- Fire TV banner
 $bannerDir = Join-Path $ResDir "drawable-nodpi"
@@ -328,15 +391,15 @@ Ensure-Dir $bannerDir
 Ensure-Dir $BrandingDir
 
 $bannerMaster = [AnimeStreamBrand]::Banner(1280, 720)
-$bannerMaster.Save((Join-Path $BrandingDir "banner-1280x720.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-[AnimeStreamBrand]::SavePng($bannerMaster, 640, 360, (Join-Path $bannerDir "banner.png"))
-[AnimeStreamBrand]::SavePng($bannerMaster, 320, 180, (Join-Path $BrandingDir "banner-320x180.png"))
+[AnimeStreamBrand]::SaveOpaquePng($bannerMaster, 1280, 720, (Join-Path $BrandingDir "banner-1280x720.png"))
+[AnimeStreamBrand]::SaveOpaquePng($bannerMaster, 1280, 720, (Join-Path $bannerDir "banner.png"))
+[AnimeStreamBrand]::SaveOpaquePng($bannerMaster, 320, 180, (Join-Path $BrandingDir "banner-320x180.png"))
 $bannerMaster.Dispose()
 
-$masterRounded.Dispose()
+$masterSquare.Dispose()
 $masterRound.Dispose()
 
 Write-Host "Branding generated:"
-Write-Host "  icons   -> $ResDir\mipmap-*"
-Write-Host "  banner  -> $bannerDir\banner.png (640x360)"
+Write-Host "  icons   -> $ResDir\mipmap-* (ic_launcher full-bleed opaque square)"
+Write-Host "  banner  -> $bannerDir\banner.png (1280x720, opaque)"
 Write-Host "  masters -> $BrandingDir"

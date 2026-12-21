@@ -20,6 +20,7 @@ data class PlayerRequest(
     val episodeNumber: String,
     val language: String,
     val positionMs: Long,
+    val malId: Long = 0L,
 ) {
     fun toIntent(context: Context): Intent =
         Intent(context, PlayerActivity::class.java).apply {
@@ -35,6 +36,7 @@ data class PlayerRequest(
             putExtra(KEY_EPISODE_NUMBER, episodeNumber)
             putExtra(KEY_LANGUAGE, language)
             putExtra(KEY_POSITION, positionMs)
+            putExtra(KEY_MAL_ID, malId)
         }
 
     companion object {
@@ -50,6 +52,7 @@ data class PlayerRequest(
         const val KEY_EPISODE_NUMBER = "episodeNumber"
         const val KEY_LANGUAGE = "language"
         const val KEY_POSITION = "positionMs"
+        const val KEY_MAL_ID = "malId"
 
         fun fromIntent(intent: Intent?): PlayerRequest? {
             val url = intent?.getStringExtra(KEY_URL) ?: return null
@@ -66,6 +69,7 @@ data class PlayerRequest(
                 episodeNumber = intent.getStringExtra(KEY_EPISODE_NUMBER) ?: "",
                 language = intent.getStringExtra(KEY_LANGUAGE) ?: "",
                 positionMs = intent.getLongExtra(KEY_POSITION, 0L),
+                malId = intent.getLongExtra(KEY_MAL_ID, 0L),
             )
         }
     }

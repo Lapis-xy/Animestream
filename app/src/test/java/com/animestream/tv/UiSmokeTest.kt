@@ -145,5 +145,7 @@ class UiSmokeTest {
         val info = activity.findViewById<TextView>(R.id.tvInfo)
         assertTrue(info.text.toString().contains("Versione"))
         assertNotNull(activity.findViewById<View>(R.id.chipAuto))
+        assertNotNull(activity.findViewById<View>(R.id.chipSkipButton))
+        assertNotNull(activity.findViewById<View>(R.id.btnEditAvatar))
     }
 }

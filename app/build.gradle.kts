@@ -5,7 +5,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val syncBaseUrl = (project.findProperty("animestream.syncBaseUrl") as String?)?.trim().orEmpty()
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties().apply {
+    if (localPropsFile.exists()) localPropsFile.inputStream().use { load(it) }
+}
+
+fun buildConfigString(name: String, defaultValue: String = ""): String {
+    val raw = (project.findProperty(name) as String?)?.trim()
+        ?: localProps.getProperty(name)?.trim()
+        ?: defaultValue
+    return "\"${raw.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
 
 // Optional release signing: copy signing/keystore.example.properties to
 // signing/keystore.properties and point storeFile to your keystore (path relative to the
@@ -26,9 +37,11 @@ android {
         applicationId = "com.animestream.tv"
         minSdk = 22
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
-        buildConfigField("String", "SYNC_BASE_URL", "\"${syncBaseUrl.replace("\"", "\\\"")}\"")
+        versionCode = 11
+        versionName = "1.2.0"
+        buildConfigField("String", "SYNC_BASE_URL", buildConfigString("animestream.syncBaseUrl"))
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", buildConfigString("animestream.googleDriveClientId"))
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_SECRET", buildConfigString("animestream.googleDriveClientSecret"))
     }
 
     signingConfigs {

@@ -24,7 +24,17 @@ data class AuthSession(
     val displayName: String,
     val token: String,
     val linkedAtMs: Long,
-)
+    /** OAuth refresh token (Google Drive); empty for simple bearer backends. */
+    val refreshToken: String = "",
+    /** Access-token expiry on the device clock, 0 when unknown (Google Drive). */
+    val expiresAtMs: Long = 0L,
+    /** Custom user nickname shown in the UI and synced via Drive. */
+    val nickname: String = "",
+    /** Timestamp of the latest nickname update (for deterministic cross-device merge). */
+    val nicknameUpdatedAtMs: Long = 0L,
+) {
+    val label: String get() = nickname.trim().ifBlank { displayName.trim() }.ifBlank { accountId }
+}
 
 data class DeviceCodeChallenge(
     val deviceCode: String,
@@ -53,6 +63,12 @@ interface CloudSyncBackend {
 
     /** Uploads a GZIP payload; returns true on 2xx. */
     suspend fun uploadSnapshot(token: String, gzipPayload: ByteArray): Boolean
+
+    /**
+     * Obtains a fresh access token from a refresh token, when the backend supports it
+     * (Google OAuth). Returns null when refresh is unsupported or rejected.
+     */
+    suspend fun refreshSession(session: AuthSession): AuthSession? = null
 }
 
 /** Account-wide state shared between devices; compressed with GZIP on the wire. */
@@ -62,13 +78,23 @@ data class SyncPayload(
     val watchedIds: List<Long> = emptyList(),
     val episodeIndex: List<EpisodeIndexEntry> = emptyList(),
     val updatedAtMs: Long = 0L,
+    val nickname: String = "",
+    val nicknameUpdatedAtMs: Long = 0L,
+    val savedAnime: List<SavedAnimeEntry> = emptyList(),
+    val removedContinue: List<RemovedContinueEntry> = emptyList(),
 )
 
 internal fun SyncPayload.toJson(): JSONObject = JSONObject().apply {
     put("version", version)
     put("updatedAtMs", updatedAtMs)
+    if (nickname.isNotBlank()) put("nickname", nickname)
+    if (nicknameUpdatedAtMs > 0L) put("nicknameUpdatedAtMs", nicknameUpdatedAtMs)
     put("continueEntries", JSONArray().apply { for (e in continueEntries) put(e.toJsonObject()) })
+    if (removedContinue.isNotEmpty()) {
+        put("removedContinue", JSONArray().apply { for (e in removedContinue) put(e.toJsonObject()) })
+    }
     put("watchedIds", JSONArray().apply { for (id in watchedIds) put(id) })
+    put("savedAnime", JSONArray().apply { for (e in savedAnime) put(e.toJsonObject()) })
     put("episodeIndex", JSONArray().apply {
         for (e in episodeIndex) {
             put(JSONObject().apply {
@@ -110,12 +136,28 @@ internal fun syncPayloadFromJson(o: JSONObject): SyncPayload {
             )
         )
     }
+    val savedArr = o.optJSONArray("savedAnime") ?: JSONArray()
+    val saved = ArrayList<SavedAnimeEntry>(savedArr.length())
+    for (i in 0 until savedArr.length()) {
+        val e = savedArr.optJSONObject(i)?.let { savedAnimeEntryFromJson(it) } ?: continue
+        if (e.animeId > 0L) saved.add(e)
+    }
+    val removedArr = o.optJSONArray("removedContinue") ?: JSONArray()
+    val removed = ArrayList<RemovedContinueEntry>(removedArr.length())
+    for (i in 0 until removedArr.length()) {
+        val e = removedArr.optJSONObject(i)?.let { removedContinueFromJson(it) } ?: continue
+        if (e.episodeId > 0L) removed.add(e)
+    }
     return SyncPayload(
         version = o.optInt("version", 1),
         continueEntries = cont,
         watchedIds = watched,
         episodeIndex = index,
         updatedAtMs = o.optLong("updatedAtMs", 0L),
+        nickname = o.optString("nickname"),
+        nicknameUpdatedAtMs = o.optLong("nicknameUpdatedAtMs", 0L),
+        savedAnime = saved,
+        removedContinue = removed,
     )
 }
 
@@ -170,6 +212,10 @@ object AuthTokenCodec {
             put("displayName", session.displayName)
             put("token", session.token)
             put("linkedAtMs", session.linkedAtMs)
+            put("refreshToken", session.refreshToken)
+            put("expiresAtMs", session.expiresAtMs)
+            put("nickname", session.nickname)
+            put("nicknameUpdatedAtMs", session.nicknameUpdatedAtMs)
         }.toString().toByteArray(Charsets.UTF_8)
         return gzip(json).toByteString().base64()
     }
@@ -191,6 +237,10 @@ object AuthTokenCodec {
                     displayName = o.optString("displayName"),
                     token = access,
                     linkedAtMs = o.optLong("linkedAtMs", 0L),
+                    refreshToken = o.optString("refreshToken"),
+                    expiresAtMs = o.optLong("expiresAtMs", 0L),
+                    nickname = o.optString("nickname"),
+                    nicknameUpdatedAtMs = o.optLong("nicknameUpdatedAtMs", 0L),
                 )
             }
         } catch (e: Exception) {
@@ -209,11 +259,23 @@ object AuthTokenCodec {
  */
 object SyncMergePolicy {
     const val MAX_CONTINUE = 40
+    const val MAX_REMOVED_CONTINUE = 200
     const val MAX_WATCHED = 3000
     const val MAX_EPISODE_INDEX = 200
+    const val MAX_SAVED_ANIME = 500
 
     fun merge(local: SyncPayload, remote: SyncPayload): SyncPayload {
         val updatedAt = maxOf(local.updatedAtMs, remote.updatedAtMs)
+
+        val removedById = HashMap<Long, RemovedContinueEntry>()
+        for (entry in local.removedContinue + remote.removedContinue) {
+            if (entry.episodeId <= 0L) continue
+            val prev = removedById[entry.episodeId]
+            if (prev == null || entry.removedAtMs > prev.removedAtMs) removedById[entry.episodeId] = entry
+        }
+        val removedContinue = removedById.values
+            .sortedWith(compareByDescending<RemovedContinueEntry> { it.removedAtMs }.thenByDescending { it.episodeId })
+            .take(MAX_REMOVED_CONTINUE)
 
         val continueById = HashMap<Long, ContinueEntry>()
         for (entry in local.continueEntries + remote.continueEntries) {
@@ -221,6 +283,7 @@ object SyncMergePolicy {
             continueById[entry.episodeId] = if (previous == null) entry else newerContinue(previous, entry)
         }
         val continueEntries = continueById.values
+            .filter { e -> (removedById[e.episodeId]?.removedAtMs ?: Long.MIN_VALUE) < e.updatedAt }
             .sortedWith(compareByDescending<ContinueEntry> { it.updatedAt }.thenByDescending { it.episodeId })
             .take(MAX_CONTINUE)
 
@@ -244,13 +307,40 @@ object SyncMergePolicy {
             )
             .take(MAX_EPISODE_INDEX)
 
+        val (nick, nickAt) = when {
+            local.nicknameUpdatedAtMs > remote.nicknameUpdatedAtMs -> local.nickname to local.nicknameUpdatedAtMs
+            remote.nicknameUpdatedAtMs > local.nicknameUpdatedAtMs -> remote.nickname to remote.nicknameUpdatedAtMs
+            local.nickname >= remote.nickname -> local.nickname to local.nicknameUpdatedAtMs
+            else -> remote.nickname to remote.nicknameUpdatedAtMs
+        }
+
+        val savedById = HashMap<Long, SavedAnimeEntry>()
+        for (entry in local.savedAnime + remote.savedAnime) {
+            if (entry.animeId <= 0L) continue
+            val prev = savedById[entry.animeId]
+            savedById[entry.animeId] = if (prev == null) entry else newerSaved(prev, entry)
+        }
+        val savedAnime = savedById.values
+            .sortedWith(compareByDescending<SavedAnimeEntry> { it.updatedAtMs }.thenBy { it.animeId })
+            .take(MAX_SAVED_ANIME)
+
         return SyncPayload(
             version = maxOf(local.version, remote.version),
             continueEntries = continueEntries,
             watchedIds = watched,
             episodeIndex = episodeIndex,
             updatedAtMs = updatedAt,
+            nickname = nick,
+            nicknameUpdatedAtMs = nickAt,
+            savedAnime = savedAnime,
+            removedContinue = removedContinue,
         )
+    }
+
+    private fun newerSaved(a: SavedAnimeEntry, b: SavedAnimeEntry): SavedAnimeEntry = when {
+        a.updatedAtMs != b.updatedAtMs -> if (a.updatedAtMs > b.updatedAtMs) a else b
+        a.status != b.status -> if (a.status >= b.status) a else b
+        else -> if (a.recordJson >= b.recordJson) a else b
     }
 
     private fun newerContinue(a: ContinueEntry, b: ContinueEntry): ContinueEntry = when {

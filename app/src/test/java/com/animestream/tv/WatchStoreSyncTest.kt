@@ -48,14 +48,19 @@ class WatchStoreSyncTest {
         var uploads = 0
         var failDownload = false
         var onUpload: (() -> Unit)? = null
+        var refreshTo: AuthSession? = null
+        var lastToken: String? = null
 
         override suspend fun requestDeviceCode(): DeviceCodeChallenge = error("non usato")
         override suspend fun pollDeviceToken(deviceCode: String): DeviceTokenResult = error("non usato")
 
         override suspend fun downloadSnapshot(token: String): ByteArray? {
+            lastToken = token
             if (failDownload) throw IOException("offline")
             return remote
         }
+
+        override suspend fun refreshSession(session: AuthSession): AuthSession? = refreshTo
 
         override suspend fun uploadSnapshot(token: String, gzipPayload: ByteArray): Boolean {
             uploads++
@@ -215,6 +220,28 @@ class WatchStoreSyncTest {
         AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
         SyncManager.setBackend(null)
         assertTrue(SyncManager.syncNow() is SyncOutcome.NotConfigured)
+    }
+
+    @Test
+    fun expiredGoogleSessionIsRefreshedBeforeSyncing() = runBlocking {
+        val expired = AuthSession(
+            accountId = "acc",
+            displayName = "Marco",
+            token = "old-token",
+            linkedAtMs = 1L,
+            refreshToken = "rt-1",
+            expiresAtMs = 500L,
+        )
+        AuthRepository.saveSession(expired)
+        backend.refreshTo = expired.copy(
+            token = "new-token",
+            expiresAtMs = System.currentTimeMillis() + 3_600_000L,
+        )
+        val outcome = SyncManager.syncNow()
+        assertTrue(outcome is SyncOutcome.Synced)
+        assertEquals("new-token", backend.lastToken)
+        assertEquals("new-token", AuthRepository.session()!!.token)
+        assertEquals("rt-1", AuthRepository.session()!!.refreshToken)
     }
 }
 

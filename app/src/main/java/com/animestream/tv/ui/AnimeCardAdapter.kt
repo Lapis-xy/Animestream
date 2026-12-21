@@ -17,6 +17,7 @@ import com.animestream.tv.util.tvFocus
  */
 class AnimeCardAdapter(
     private val isGrid: Boolean = false,
+    private val onLongClick: ((AnimeRecord) -> Unit)? = null,
     private val onClick: (AnimeRecord) -> Unit,
 ) : RecyclerView.Adapter<AnimeCardAdapter.VH>() {
 
@@ -79,6 +80,14 @@ class AnimeCardAdapter(
             (190 * density).toInt(),
         )
         b.root.setOnClickListener { onClick(item) }
+        if (onLongClick != null) {
+            b.root.setOnLongClickListener {
+                onLongClick.invoke(item)
+                true
+            }
+        } else {
+            b.root.setOnLongClickListener(null)
+        }
     }
 
     override fun onViewRecycled(holder: VH) {

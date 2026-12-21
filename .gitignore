@@ -22,3 +22,9 @@ signing/legacy-backup/
 
 # Scratch locale
 .tmp-check/
+
+# APK e checksum: ignora tutti tranne l'ultima release in dist/
+*.apk
+*.apk.sha256
+!dist/AnimeStream-1.2.0-firetv.apk
+!dist/AnimeStream-1.2.0-firetv.apk.sha256

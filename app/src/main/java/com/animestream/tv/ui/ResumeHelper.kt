@@ -28,6 +28,7 @@ object ResumeHelper {
                     episodeNumber = entry.episodeNumber,
                     language = entry.language,
                     positionMs = entry.positionMs,
+                    malId = entry.malId,
                 )
                 activity.startActivity(request.toIntent(activity))
             }.onFailure { e ->

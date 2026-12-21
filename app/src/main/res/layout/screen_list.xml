@@ -3,44 +3,125 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_0"
-    android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <TextView
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="28dp"
-        android:layout_marginTop="18dp"
-        android:fontFamily="sans-serif"
-        android:text="La mia lista"
-        android:textColor="@color/text"
-        android:textSize="24sp"
-        android:textStyle="bold" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="32dp"
+        android:paddingTop="14dp"
+        android:paddingRight="32dp">
 
-    <TextView
-        android:layout_width="wrap_content"
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif"
+            android:text="La mia lista"
+            android:textColor="@color/text"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvListHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif"
+            android:text="OK: apri  ·  tieni premuto OK: sposta o rimuovi"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- AnimeUnity-style category tabs -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="28dp"
-        android:layout_marginTop="4dp"
-        android:fontFamily="monospace"
-        android:text="OK per riprendere · tieni premuto OK per rimuovere"
-        android:textColor="@color/muted"
-        android:textSize="12sp" />
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal"
+        android:paddingLeft="32dp"
+        android:paddingRight="32dp">
+
+        <TextView
+            android:id="@+id/tabContinue"
+            style="@style/Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Continua" />
+
+        <TextView
+            android:id="@+id/tabPlan"
+            style="@style/Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="Da vedere" />
+
+        <TextView
+            android:id="@+id/tabWatching"
+            style="@style/Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="In visione" />
+
+        <TextView
+            android:id="@+id/tabCompleted"
+            style="@style/Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="Completati" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/btnListRemoveMode"
+            style="@style/Chip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Rimuovi"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1">
 
+        <!-- Continue watching progress grid -->
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvList"
+            android:id="@+id/rvContinueList"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingLeft="22dp"
-            android:paddingTop="14dp"
-            android:paddingRight="22dp"
-            android:paddingBottom="20dp" />
+            android:paddingLeft="26dp"
+            android:paddingTop="10dp"
+            android:paddingRight="26dp"
+            android:paddingBottom="24dp" />
+
+        <!-- Poster grid for Da vedere / In visione / Completati -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvAnimeGrid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:paddingLeft="26dp"
+            android:paddingTop="10dp"
+            android:paddingRight="26dp"
+            android:paddingBottom="24dp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvEmpty"
@@ -48,9 +129,8 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
-            android:lineSpacingExtra="4dp"
+            android:lineSpacingExtra="6dp"
             android:padding="32dp"
-            android:text="Non hai ancora niente da riprendere.\nApri un anime dalla Home e scegli un episodio."
             android:textColor="@color/muted"
             android:textSize="15sp"
             android:visibility="gone" />

@@ -95,6 +95,9 @@ class SyncCodecTest {
         assertNull(AuthTokenCodec.decode("not-a-token"))
         assertNull(AuthTokenCodec.decode(""))
         assertNull(AuthTokenCodec.decode(AuthTokenCodec.encode(session.copy(token = " "))))
+
+        val drive = session.copy(refreshToken = "refresh-1", expiresAtMs = 9_999_999L)
+        assertEquals(drive, AuthTokenCodec.decode(AuthTokenCodec.encode(drive)))
     }
 }
 

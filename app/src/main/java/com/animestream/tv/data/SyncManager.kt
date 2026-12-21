@@ -86,15 +86,38 @@ object SyncManager {
     }
 
     suspend fun syncNow(): SyncOutcome = mutex.withLock {
-        val session = AuthRepository.session() ?: return@withLock SyncOutcome.NotLoggedIn
+        val stored = AuthRepository.session() ?: return@withLock SyncOutcome.NotLoggedIn
         val cloud = backend ?: return@withLock SyncOutcome.NotConfigured
+        // Refresh the OAuth token first when needed (Google Drive access tokens last ~1 hour).
+        var session = AuthRepository.ensureFreshSession(cloud) ?: stored
+        var retriedAfter401 = false
         var lastOutcome: SyncOutcome = SyncOutcome.Failed("Sincronizzazione non riuscita")
         var pass = 0
         while (pass < MAX_PASSES) {
             pass++
             val local = buildLocalPayload()
             val generation = dirtyGeneration
-            val outcome = SyncEngine.syncOnce(local, session.token, cloud)
+            var outcome = SyncEngine.syncOnce(local, session.token, cloud)
+            if (
+                outcome is SyncOutcome.Failed &&
+                outcome.message == GoogleDriveSyncBackend.AUTH_EXPIRED_MESSAGE &&
+                !retriedAfter401 &&
+                session.refreshToken.isNotBlank()
+            ) {
+                retriedAfter401 = true
+                val refreshed = try {
+                    cloud.refreshSession(session)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (refreshed != null) {
+                    AuthRepository.saveSession(refreshed)
+                    session = refreshed
+                    outcome = SyncEngine.syncOnce(local, session.token, cloud)
+                }
+            }
             if (outcome !is SyncOutcome.Synced) return@withLock outcome
 
             // Fold any local change that happened during the network round trip.
@@ -102,6 +125,14 @@ object SyncManager {
             val merged = if (latest != local) SyncMergePolicy.merge(latest, outcome.merged) else outcome.merged
             WatchStore.applyMerged(merged)
             EpisodeCache.mergeIndex(merged.episodeIndex)
+            if (merged.nickname.isNotBlank() && merged.nicknameUpdatedAtMs > session.nicknameUpdatedAtMs) {
+                val updatedSession = session.copy(
+                    nickname = merged.nickname,
+                    nicknameUpdatedAtMs = merged.nicknameUpdatedAtMs,
+                )
+                AuthRepository.saveSession(updatedSession)
+                session = updatedSession
+            }
             prefs?.edit()?.putLong(KEY_LAST_SYNC, System.currentTimeMillis())?.apply()
 
             val clean = dirtyGeneration == generation && latest == local
@@ -118,12 +149,18 @@ object SyncManager {
 
     private fun buildLocalPayload(): SyncPayload {
         val entries = WatchStore.continueEntries()
+        val removed = WatchStore.removedContinueEntries()
         val watched = WatchStore.watchedIds().sorted()
         val index = EpisodeCache.indexEntries(SyncMergePolicy.MAX_EPISODE_INDEX)
+        val saved = WatchStore.savedAnimeEntries(includeRemoved = true)
+        val session = AuthRepository.session()
         val updatedAt = maxOf(
             WatchStore.updatedAt(),
             entries.maxOfOrNull { it.updatedAt } ?: 0L,
+            removed.maxOfOrNull { it.removedAtMs } ?: 0L,
             index.maxOfOrNull { it.updatedAtMs } ?: 0L,
+            saved.maxOfOrNull { it.updatedAtMs } ?: 0L,
+            session?.nicknameUpdatedAtMs ?: 0L,
         )
         return SyncPayload(
             version = SyncPayloadCodec.CURRENT_VERSION,
@@ -131,6 +168,10 @@ object SyncManager {
             watchedIds = watched,
             episodeIndex = index,
             updatedAtMs = updatedAt,
+            nickname = session?.nickname.orEmpty(),
+            nicknameUpdatedAtMs = session?.nicknameUpdatedAtMs ?: 0L,
+            savedAnime = saved,
+            removedContinue = removed,
         )
     }
 

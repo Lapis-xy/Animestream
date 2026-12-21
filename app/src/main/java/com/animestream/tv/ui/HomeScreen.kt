@@ -1,15 +1,18 @@
 package com.animestream.tv.ui
 
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.R
-import com.animestream.tv.data.AniListApi
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.AnimeUnityApi
+import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.WatchStore
 import com.animestream.tv.databinding.ScreenHomeBinding
 import com.animestream.tv.databinding.ViewHomeRowBinding
@@ -19,9 +22,9 @@ import com.animestream.tv.util.tvFocus
 import kotlinx.coroutines.launch
 
 /**
- * Home in the style of the AnimeTV app: a full-bleed hero with banner, plot and a
- * "Guarda ora" pill, an optional trailer button (AniList), a "Continua a guardare" row
- * from local state, and horizontal rows of poster cards loaded from AnimeUnity.
+ * Full-bleed Home inspired by AnimeTV Fork: vibrant hero fading behind the floating top bar,
+ * green "Guarda ora ▶" pill with inline star rating and metadata, carousel indicator dots,
+ * "Aggiornati di recente" peeking right below the hero, and curated horizontal rows.
  */
 class HomeScreen(private val activity: MainActivity) : Screen {
 
@@ -38,25 +41,24 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     private val rows = ArrayList<Row>()
 
     private val continueAdapter = ContinueAdapter(
-        fullWidth = false,
-        hint = "OK per riprendere",
+        gridMode = false,
         onClick = { ResumeHelper.resume(activity, it) },
-        onLongClick = {
+        onRemove = {
             WatchStore.removeContinue(it.episodeId)
+            SyncManager.requestSync()
+            Toast.makeText(activity, "Rimosso da «Continua a guardare»", Toast.LENGTH_SHORT).show()
             refreshContinue()
         },
     )
 
     private var heroItems: List<AnimeRecord> = emptyList()
     private var heroIndex = 0
-    private var heroTrailerId: String? = null
-    private var trailerToken = 0
     private var loadedOnce = false
 
     private val heroTick = object : Runnable {
         override fun run() {
             if (view.visibility != View.VISIBLE) return
-            if (heroItems.size > 1 && !heroHasFocus()) {
+            if (heroItems.size > 1 && !b.btnHeroWatch.isFocused) {
                 heroIndex = (heroIndex + 1) % heroItems.size
                 showHero()
             }
@@ -65,26 +67,40 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     }
 
     init {
-        b.btnHeroWatch.tvFocus(1.05f, false)
-        b.btnHeroTrailer.tvFocus(1.05f, false)
-        b.tvHeroPrev.tvFocus(1.1f, false)
-        b.tvHeroNext.tvFocus(1.1f, false)
+        b.btnHeroWatch.tvFocus(1.06f, false)
+        b.btnHeroWatch.setOnClickListener {
+            heroItems.getOrNull(heroIndex)?.let { openDetail(activity, it) }
+        }
+        // D-pad left/right on the hero CTA flips carousel slides smoothly.
+        b.btnHeroWatch.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        moveHero(-1)
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        moveHero(1)
+                        true
+                    }
+                    else -> false
+                }
+            } else {
+                false
+            }
+        }
 
         b.rvContinue.layoutManager = LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false)
         b.rvContinue.adapter = continueAdapter
         b.rvContinue.itemAnimator = null
-
-        b.btnHeroWatch.setOnClickListener {
-            heroItems.getOrNull(heroIndex)?.let { openDetail(activity, it) }
+        b.btnHomeRemoveMode.tvFocus(1.05f, false)
+        b.btnHomeRemoveMode.setOnClickListener {
+            continueAdapter.removeMode = !continueAdapter.removeMode
+            refreshContinue()
         }
-        b.btnHeroTrailer.setOnClickListener {
-            heroTrailerId?.let { TrailerActivity.start(activity, it) }
-        }
-        b.tvHeroPrev.setOnClickListener { moveHero(-1) }
-        b.tvHeroNext.setOnClickListener { moveHero(1) }
 
+        addRow("Aggiornati di recente") { AnimeUnityApi.archive(sortBy = "latest").items }
         addRow("Di tendenza", isTrending = true) { AnimeUnityApi.archive(sortBy = "members").items }
-        addRow("Ultimi aggiunti") { AnimeUnityApi.archive(sortBy = "latest").items }
         addRow("Doppiati in italiano") { AnimeUnityApi.archive(language = "ita", sortBy = "members").items }
         addRow("In corso") { AnimeUnityApi.archive(status = "ongoing", sortBy = "members").items }
     }
@@ -129,12 +145,14 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     // ------------------------------------------------------------------ // HERO
 
     private fun applyHero(list: List<AnimeRecord>) {
-        heroItems = list.filter { it.bannerUrl.isNotBlank() || it.posterUrl.isNotBlank() }.take(5)
+        heroItems = list.filter { it.bannerUrl.isNotBlank() || it.posterUrl.isNotBlank() }.take(7)
         heroIndex = 0
         if (heroItems.isEmpty()) {
             b.tvHeroTitle.text = "Nessun contenuto disponibile"
             b.tvHeroMeta.text = ""
+            b.tvHeroRating.visibility = View.GONE
             b.tvHeroPlot.visibility = View.GONE
+            b.heroDotsContainer.removeAllViews()
             return
         }
         showHero()
@@ -143,10 +161,14 @@ class HomeScreen(private val activity: MainActivity) : Screen {
 
     private fun showHero() {
         val item = heroItems.getOrNull(heroIndex) ?: return
-        heroTrailerId = null
-        b.btnHeroTrailer.visibility = View.GONE
-        b.tvHeroDots.text = "${heroIndex + 1} / ${heroItems.size}"
         b.tvHeroTitle.text = item.title
+        val score = item.score?.trim().orEmpty()
+        if (score.isNotEmpty() && score != "0" && score != "0.0") {
+            b.tvHeroRating.text = "★ $score"
+            b.tvHeroRating.visibility = View.VISIBLE
+        } else {
+            b.tvHeroRating.visibility = View.GONE
+        }
         b.tvHeroMeta.text = item.metaLine()
         if (item.plot.isBlank()) {
             b.tvHeroPlot.visibility = View.GONE
@@ -161,19 +183,29 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             b.imgHero,
             item.bannerUrl.ifBlank { item.posterUrl },
             widthPx,
-            (360 * density).toInt(),
+            (408 * density).toInt(),
         )
+        renderDots()
+    }
 
-        val token = ++trailerToken
-        val anilistId = item.anilistId
-        if (anilistId != null && anilistId > 0) {
-            activity.lifecycleScope.launch {
-                val youtubeId = AniListApi.trailer(anilistId)
-                if (token == trailerToken && !youtubeId.isNullOrBlank()) {
-                    heroTrailerId = youtubeId
-                    b.btnHeroTrailer.visibility = View.VISIBLE
-                }
+    private fun renderDots() {
+        val container = b.heroDotsContainer
+        container.removeAllViews()
+        if (heroItems.size <= 1) return
+        val density = activity.resources.displayMetrics.density
+        for (i in heroItems.indices) {
+            val active = i == heroIndex
+            val dot = View(activity).apply {
+                setBackgroundResource(
+                    if (active) R.drawable.bg_hero_dot_active else R.drawable.bg_hero_dot_inactive
+                )
             }
+            val w = ((if (active) 26 else 7) * density).toInt()
+            val h = (7 * density).toInt()
+            val lp = LinearLayout.LayoutParams(w, h).apply {
+                marginStart = (5 * density).toInt()
+            }
+            container.addView(dot, lp)
         }
     }
 
@@ -184,10 +216,6 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         restartHeroTimer()
     }
 
-    private fun heroHasFocus(): Boolean =
-        b.btnHeroWatch.isFocused || b.btnHeroTrailer.isFocused ||
-            b.tvHeroPrev.isFocused || b.tvHeroNext.isFocused
-
     private fun restartHeroTimer() {
         b.root.removeCallbacks(heroTick)
         if (heroItems.size > 1) b.root.postDelayed(heroTick, HERO_INTERVAL_MS)
@@ -197,11 +225,13 @@ class HomeScreen(private val activity: MainActivity) : Screen {
 
     private fun refreshContinue() {
         val entries = WatchStore.continueEntries()
+        if (entries.isEmpty()) continueAdapter.removeMode = false
+        b.btnHomeRemoveMode.isSelected = continueAdapter.removeMode
+        b.btnHomeRemoveMode.text = if (continueAdapter.removeMode) "Fine" else "Rimuovi"
         continueAdapter.submit(entries)
         b.rowContinue.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    /** Returning from the player/detail must show fresh "Continua a guardare" progress. */
     override fun onResumed() {
         refreshContinue()
         restartHeroTimer()

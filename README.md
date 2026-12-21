@@ -13,13 +13,19 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 
 ## Stato
 
-- **Fire TV / Android TV (v1.1.0)**: APK **release firmato** pronto in
-  [`dist/AnimeStream-1.1.0-firetv.apk`](dist/AnimeStream-1.1.0-firetv.apk) (~5,2 MB, minSdk 22,
-  targetSdk 35). Include nuova icona (adattiva + rotonda), banner 16:9 per il launcher Fire TV,
-  firma release stabile e la correzione dell'aggiornamento della riga "Continua a guardare".
-  Installato e verificato dal vivo su **Fire TV Stick (AFTSS, Fire OS 9, 1080p)**: home con dati
-  live, ricerca, scheda anime, riproduzione 1080p in HW (MediaCodec), salvataggio del punto di
-  ripresa, riga "Continua a guardare" in Home e marcatura "▶" dell'episodio in scheda.
+- **Fire TV / Android TV (v1.2.0)**: APK **release firmato** pronto in
+  [`dist/AnimeStream-1.2.0-firetv.apk`](dist/AnimeStream-1.2.0-firetv.apk) (~6,8 MB, minSdk 22,
+  targetSdk 35, `versionCode 11`). Include:
+  - **Nuova icona e banner 16:9** (fiori di ciliegio in tutte le densità `mdpi`…`xxxhdpi` +
+    `nodpi`, `LEANBACK_LAUNCHER` e `LAUNCHER` separati, icona quadrata arancione opaca senza bordi).
+  - **Player VLC-style migliorato**: SeekBar selezionabile e trascinabile (fix scorrimento D-pad
+    con protezione buffering), chiusura via freccia su dalla barra, auto-hide più rapido (`1.8s` / `2.8s`)
+    e **AniSkip v2** (Off / Pulsante flottante / Automatico, più toggle per ED e recap).
+  - **Sync Google Drive + profilo**: login device-code OAuth con `drive.file`, nickname sincronizzato,
+    **immagine profilo personalizzata** (galleria o URL, salvata localmente) e tombstone per le rimozioni.
+  - **La mia lista stile AnimeUnity**: tab `Continua`, `Da vedere`, `In visione`, `Completati`;
+    card **Continua** ridisegnate in griglia 2–3 colonne con tempo trascorso/rimanente al posto della
+    percentuale e modalità **Rimuovi** dedicata (in Home, La mia lista e Scheda anime).
   Dettagli della chiave di firma in [`signing/README.md`](signing/README.md).
 - **Build locali**: `assembleRelease` → `app/build/outputs/apk/release/app-release.apk` (firmato
   con la chiave in `signing/`); `assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
@@ -30,8 +36,8 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 - **PC (Windows)**: app Electron in `desktop/` → `desktop/dist/win-unpacked/AnimeStream.exe`
   e zip portabile `desktop/dist/AnimeStream-1.0.0-win-x64.zip` (~151 MB). Dettagli in
   [`desktop/README.md`](desktop/README.md).
-- **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset upstream
-  `AnimeStream-1.0.0-android-debug.apk` e `AnimeStream-1.0.0-win-x64.zip`.
+- **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset
+  `AnimeStream-1.2.0-firetv.apk` e `AnimeStream-1.2.0-firetv.apk.sha256`.
 - **Test Android**: 84 test JVM/Robolectric verdi (`testDebugUnitTest`), build `release` con
   R8 + resource shrinking (~5,0 MB firmato).
 - **Test desktop**: 10 unitari + 1 live (`npm test`, `npm run test:live`) + 26 controlli E2E
@@ -51,9 +57,9 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 | **Home** | Hero a scorrimento automatico (banner, trama, metadati, "▶ Guarda ora", "Trailer"), riga "Continua a guardare", righe "Di tendenza", "Ultimi aggiunti", "Doppiati in italiano", "In corso" |
 | **Cerca** | Campo di ricerca + filtri Tutti / Doppiati (ITA) / Sottotitolati; a campo vuoto mostra i titoli di tendenza; infinite scroll sulle pagine successive (30 risultati per pagina) |
 | **Scheda anime** | Banner, locandina, trama, generi, chip edizione (Italiano · DUB / Originale · SUB) quando l'anime ha entrambe le tracce, "▶ Guarda ora", "Trailer", griglia episodi con ✓ (visto) e ▶ (in corso). Cache locale su disco (stale-while-revalidate): apertura immediata, verifica della prima pagina in background, blocchi successivi caricati scorrendo. Tocco su episodio → scelta qualità (con dimensione) → player |
-| **Player** | ExoPlayer su MP4 firmato o HLS (`.m3u8`): **niente file**, buffer adattivo in RAM (15–30 s / 24 MB sotto 2 GB, 45–60 s / 64 MB oltre); OK play/pausa, ◀ ▶ ±10 s, tieni premuto ▶ o "Salta sigla" = +85 s, ▼ porta il focus su "Salta sigla", Indietro esci; salva il punto di ripresa; autoplay dell'episodio successivo con countdown 5 s (OK avvia subito, Back annulla); rinnova da solo l'URL se scade |
-| **La mia lista** | "Continua a guardare": OK riprende dall'ultimo secondo, tieni premuto OK per rimuovere |
-| **Impostazioni** | Qualità predefinita (Auto/1080p/720p/480p), cancella cronologia locale, account e sincronizzazione (device code, import/export token, sync manuale), info |
+| **Player** | ExoPlayer su MP4 firmato o HLS (`.m3u8`): **niente file**, buffer adattivo in RAM (15–30 s / 24 MB sotto 2 GB, 45–60 s / 64 MB oltre); SeekBar selezionabile e trascinabile (◀ ▶ ±10–60 s), OK play/pausa, tieni premuto ▶ = +85 s, **AniSkip v2** (OP/ED/recap con modalità Off / Pulsante / Automatico), auto-hide rapido, ▼ apre barra, ▲ sale sulla SeekBar e poi chiude; autoplay episodio successivo con countdown 5 s; rinnovo automatico URL scaduto |
+| **La mia lista** | Tab sincronizzati: `Continua` (griglia 2–3 colonne con tempo trascorso/totale, tempo rimanente e tasto **Rimuovi** con tombstone cloud), `Da vedere`, `In visione`, `Completati` |
+| **Impostazioni** | Profilo Google Drive (nickname + immagine profilo locale da galleria o URL), qualità predefinita (Auto/1080p/720p/480p), **Salto intro AniSkip** (Off / Pulsante / Automatico + toggle ED/Recap), cancella cronologia locale, info |
 
 Tasti del telecomando:
 
@@ -67,7 +73,7 @@ Tasti del telecomando:
    App da fonti sconosciute*; su Fire OS 5: *Impostazioni → Sistema → Opzioni sviluppatore*).
 2. Con **Downloader** (o un browser) apri il link dell'APK, oppure via computer:
    ```bash
-   adb install -r dist/AnimeStream-1.1.0-firetv.apk
+   adb install -r dist/AnimeStream-1.2.0-firetv.apk
    ```
    Se hai installato la vecchia v1.0.0 (firmata con una chiave di debug diversa) disinstallala
    una volta con `adb uninstall com.animestream.tv` prima di installare questa release; dai
@@ -104,10 +110,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\generate-branding.ps1
 
 - **Icona launcher**: `mipmap-{mdpi..xxxhdpi}/ic_launcher.png` (48–192 px) e `ic_launcher_round.png`,
   più icona adattiva API 26+ (`mipmap-anydpi-v26/ic_launcher*.xml` con
-  `drawable/ic_launcher_foreground.xml` vettoriale e `ic_launcher_background.xml` a gradiente).
-  Motivo: sfondo blu notte con gradiente, triangolo play blu e barra verde.
-- **Banner Fire TV**: `drawable-nodpi/banner.png` 640×360 (16:9, più nitido del minimo 320×180 su
-  schermi 1080p) con etichetta "FIRE TV", nome e claim "Anime in streaming, nessun file salvato".
+  `drawable-nodpi/ic_launcher_fg.png` opaco e `drawable/ic_launcher_background.xml` `#0B0915`).
+- **Banner Fire TV**: `banner.png` 16:9 opaco (fiori di ciliegio, senza bordi) generato in tutte
+  le densità (`drawable-mdpi` 320×180 … `drawable-xxxhdpi` 1280×720 + `drawable-nodpi` 1280×720),
+  collegato tramite `android:banner` e `android:logo` con intent-filter `LEANBACK_LAUNCHER` e `LAUNCHER` separati.
 - **Firma**: `app/build.gradle.kts` legge `signing/keystore.properties` (non versionato) e crea
   `signingConfigs.release` con v1+v2+v3; i file sensibili (`*.jks`, `keystore.properties`,
   `legacy-backup/`) sono in `.gitignore`. La chiave va conservata: è l'unica cosa che permette

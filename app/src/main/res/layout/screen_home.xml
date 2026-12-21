@@ -3,8 +3,8 @@
     android:id="@+id/homeScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/bg_0"
     android:clipToPadding="false"
-    android:fitsSystemWindows="true"
     android:fillViewport="true"
     android:scrollbars="none">
 
@@ -12,13 +12,13 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingBottom="28dp">
+        android:paddingBottom="32dp">
 
-        <!-- HERO -->
+        <!-- FULL-BLEED ANIMETV-STYLE HERO -->
         <FrameLayout
             android:id="@+id/heroFrame"
             android:layout_width="match_parent"
-            android:layout_height="360dp">
+            android:layout_height="408dp">
 
             <ImageView
                 android:id="@+id/imgHero"
@@ -28,56 +28,19 @@
                 android:contentDescription="Banner"
                 android:scaleType="centerCrop" />
 
+            <!-- Left horizontal scrim for crisp typography over vibrant artwork. -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/gradient_hero_left" />
+
+            <!-- Bottom vertical fade into the row background. -->
             <View
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="@drawable/gradient_hero" />
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="top|end"
-                android:layout_marginTop="14dp"
-                android:layout_marginEnd="24dp"
-                android:background="#990B0F14"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="4dp">
-
-                <TextView
-                    android:id="@+id/tvHeroPrev"
-                    style="@style/NavItem"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="0dp"
-                    android:gravity="center"
-                    android:padding="0dp"
-                    android:text="‹"
-                    android:textSize="22sp" />
-
-                <TextView
-                    android:id="@+id/tvHeroDots"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginLeft="8dp"
-                    android:layout_marginRight="8dp"
-                    android:fontFamily="monospace"
-                    android:text="1 / 5"
-                    android:textColor="@color/muted"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvHeroNext"
-                    style="@style/NavItem"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="0dp"
-                    android:gravity="center"
-                    android:padding="0dp"
-                    android:text="›"
-                    android:textSize="22sp" />
-            </LinearLayout>
-
+            <!-- Hero text + green CTA + inline rating/meta. -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -85,48 +48,43 @@
                 android:orientation="vertical"
                 android:paddingLeft="36dp"
                 android:paddingRight="36dp"
-                android:paddingBottom="18dp">
+                android:paddingBottom="28dp">
 
                 <TextView
                     android:id="@+id/tvHeroTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="260dp"
                     android:ellipsize="end"
                     android:fontFamily="sans-serif"
                     android:maxLines="2"
-                    android:shadowColor="#B0000000"
+                    android:shadowColor="#CC000000"
                     android:shadowDy="2"
-                    android:shadowRadius="6"
-                    android:textColor="@color/text"
+                    android:shadowRadius="8"
+                    android:textColor="#FFFFFF"
                     android:textSize="34sp"
                     android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvHeroMeta"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:fontFamily="monospace"
-                    android:letterSpacing="0.04"
-                    android:textColor="#CCE6EDF3"
-                    android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/tvHeroPlot"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginEnd="220dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginEnd="300dp"
                     android:ellipsize="end"
-                    android:lineSpacingExtra="2dp"
-                    android:maxLines="3"
-                    android:textColor="@color/text_soft"
+                    android:lineSpacingExtra="3dp"
+                    android:maxLines="4"
+                    android:shadowColor="#AA000000"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    android:textColor="#E2E8F0"
                     android:textSize="14sp" />
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
@@ -134,18 +92,52 @@
                         style="@style/BtnPrimary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="▶  Guarda ora" />
+                        android:paddingLeft="24dp"
+                        android:paddingTop="10dp"
+                        android:paddingRight="24dp"
+                        android:paddingBottom="10dp"
+                        android:text="Guarda ora  ▶"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/btnHeroTrailer"
-                        style="@style/BtnGhost"
+                        android:id="@+id/tvHeroRating"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:text="Trailer"
+                        android:layout_marginStart="16dp"
+                        android:shadowColor="#B0000000"
+                        android:shadowDy="1"
+                        android:shadowRadius="3"
+                        android:textColor="@color/star_gold"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
                         android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/tvHeroMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="14dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.02"
+                        android:shadowColor="#B0000000"
+                        android:shadowDy="1"
+                        android:shadowRadius="3"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
+
+            <!-- Carousel page indicator dots at bottom-right (like AnimeTV Fork). -->
+            <LinearLayout
+                android:id="@+id/heroDotsContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="36dp"
+                android:layout_marginBottom="34dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
         </FrameLayout>
 
         <!-- CONTINUA A GUARDARE -->
@@ -156,12 +148,29 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <TextView
-                style="@style/SectionTitle"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="28dp"
-                android:text="Continua a guardare" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="32dp"
+                android:paddingRight="32dp">
+
+                <TextView
+                    style="@style/SectionTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Continua a guardare" />
+
+                <TextView
+                    android:id="@+id/btnHomeRemoveMode"
+                    style="@style/Chip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Rimuovi"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvContinue"
@@ -169,8 +178,8 @@
                 android:layout_height="wrap_content"
                 android:clipChildren="false"
                 android:clipToPadding="false"
-                android:paddingLeft="28dp"
-                android:paddingRight="28dp"
+                android:paddingLeft="32dp"
+                android:paddingRight="32dp"
                 android:paddingBottom="6dp" />
         </LinearLayout>
 

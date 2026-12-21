@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.animestream.tv.data.AniListApi
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.AnimeUnityApi
 import com.animestream.tv.data.Episode
@@ -16,8 +15,10 @@ import com.animestream.tv.data.EpisodeCache
 import com.animestream.tv.data.EpisodeCacheEntry
 import com.animestream.tv.data.EpisodeCachePolicy
 import com.animestream.tv.data.EpisodeRepository
+import com.animestream.tv.data.ListStatus
 import com.animestream.tv.data.PagingPolicy
 import com.animestream.tv.data.QualityPolicy
+import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.VideoTrack
 import com.animestream.tv.data.WatchStore
 import com.animestream.tv.databinding.ActivityDetailBinding
@@ -49,7 +50,6 @@ class DetailActivity : ComponentActivity() {
     private var episodeEntry: EpisodeCacheEntry? = null
     private var editionOptions: List<String> = emptyList()
     private var edition: String? = null
-    private var trailerId: String? = null
     private var busy = false
     private var loadingMore = false
     private var revalidating = false
@@ -93,25 +93,74 @@ class DetailActivity : ComponentActivity() {
         })
 
         b.btnWatch.tvFocus(1.05f, false)
-        b.btnTrailer.tvFocus(1.05f, false)
+        b.btnListStatus.tvFocus(1.05f, false)
         b.chipEditionDub.tvFocus(1.05f, false)
         b.chipEditionSub.tvFocus(1.05f, false)
         b.btnRetry.tvFocus(1.05f, false)
 
         b.btnWatch.setOnClickListener { startWatching() }
-        b.btnTrailer.setOnClickListener { trailerId?.let { TrailerActivity.start(this, it) } }
+        b.btnListStatus.setOnClickListener { openListStatusDialog() }
         b.chipEditionDub.setOnClickListener { selectEdition(editionOptions.getOrNull(0)) }
         b.chipEditionSub.setOnClickListener { selectEdition(editionOptions.getOrNull(1)) }
         b.btnRetry.setOnClickListener { retryAction?.invoke() }
 
+        refreshListStatusButton()
         loadEpisodes()
-        loadTrailer()
         b.root.post { if (currentFocus == null) b.btnWatch.requestFocus() }
     }
 
     override fun onResume() {
         super.onResume()
+        refreshListStatusButton()
         if (::adapter.isInitialized && episodes.isNotEmpty()) adapter.refreshWatchState()
+    }
+
+    private fun refreshListStatusButton() {
+        val status = WatchStore.savedStatusOf(record.id)
+        b.btnListStatus.text = when (status) {
+            ListStatus.PLAN -> "In «Da vedere»"
+            ListStatus.WATCHING -> "In visione"
+            ListStatus.COMPLETED -> "✓ Completato"
+            else -> "+ Da vedere"
+        }
+        b.btnListStatus.isSelected = status != null
+    }
+
+    private fun openListStatusDialog() {
+        val current = WatchStore.savedStatusOf(record.id)
+        val hasContinue = WatchStore.continueEntries().any { it.animeId == record.id }
+        val actions = ArrayList<Pair<String, () -> Unit>>().apply {
+            add("Da vedere" to { updateSavedStatus(ListStatus.PLAN) })
+            add("In visione" to { updateSavedStatus(ListStatus.WATCHING) })
+            add("Completato" to { updateSavedStatus(ListStatus.COMPLETED) })
+            if (current != null) add("Rimuovi dalla lista" to { updateSavedStatus(null) })
+            if (hasContinue) {
+                add("Rimuovi da «Continua a guardare»" to {
+                    WatchStore.removeContinueByAnime(record.id)
+                    SyncManager.requestSync()
+                    Toast.makeText(this@DetailActivity, "Rimosso da «Continua a guardare»", Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Gestisci anime")
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                actions[which].second.invoke()
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun updateSavedStatus(newStatus: String?) {
+        WatchStore.setAnimeStatus(record, newStatus)
+        SyncManager.requestSync()
+        refreshListStatusButton()
+        val msg = if (newStatus == null) {
+            "Rimosso dalla lista"
+        } else {
+            "Salvato in «${ListStatus.label(newStatus)}»"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun spanCount(): Int = (resources.configuration.screenWidthDp / 150).coerceAtLeast(3)
@@ -289,18 +338,6 @@ class DetailActivity : ComponentActivity() {
         }
     }
 
-    private fun loadTrailer() {
-        val anilistId = record.anilistId ?: return
-        if (anilistId <= 0) return
-        lifecycleScope.launch {
-            val youtubeId = AniListApi.trailer(anilistId)
-            if (!youtubeId.isNullOrBlank()) {
-                trailerId = youtubeId
-                b.btnTrailer.visibility = View.VISIBLE
-            }
-        }
-    }
-
     private fun showError(message: String, retry: () -> Unit) {
         retryAction = retry
         b.tvError.text = message
@@ -351,7 +388,13 @@ class DetailActivity : ComponentActivity() {
                 ).show()
                 return@launch
             }
-            val ordered = QualityPolicy.orderForDialog(renditions, WatchStore.defaultQuality())
+            val defaultQuality = WatchStore.defaultQuality()
+            if (defaultQuality != "auto") {
+                val chosen = QualityPolicy.pickPreferred(renditions, defaultQuality) ?: renditions.first()
+                resolveAndPlay(episode, track, chosen.quality)
+                return@launch
+            }
+            val ordered = QualityPolicy.orderForDialog(renditions, defaultQuality)
             val labels = ordered.map { r ->
                 val mb = Format.sizeMb(r.sizeKb)
                 if (mb.isEmpty()) "${r.quality}p" else "${r.quality}p  ·  $mb"
@@ -399,6 +442,7 @@ class DetailActivity : ComponentActivity() {
                 episodeNumber = episode.number,
                 language = track.language,
                 positionMs = 0L,
+                malId = record.malId ?: 0L,
             )
             startActivity(request.toIntent(this@DetailActivity))
         }
