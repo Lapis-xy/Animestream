@@ -1,0 +1,144 @@
+package com.animestream.tv.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Account sync orchestrator. Offline-first: if the user is not logged in, the build has no
+ * sync backend configured, or the network is down, everything keeps working locally and
+ * the dirty flag stays set until a later sync succeeds.
+ *
+ * Changes made locally while a sync is in flight are folded into the merged payload and
+ * pushed by a bounded second pass, so watch progress is never overwritten by a stale
+ * snapshot.
+ */
+object SyncManager {
+
+    private const val PREFS = "anime_stream_sync"
+    private const val KEY_DIRTY = "dirty_v1"
+    private const val KEY_LAST_SYNC = "last_sync_v1"
+    private const val MAX_PASSES = 2
+
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
+    private var backend: CloudSyncBackend? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+
+    @Volatile
+    private var requestInFlight = false
+
+    @Volatile
+    private var dirtyGeneration = 0L
+
+    fun init(context: Context, cloudBackend: CloudSyncBackend? = null) {
+        if (prefs == null) {
+            prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        }
+        if (cloudBackend != null) backend = cloudBackend
+    }
+
+    fun setBackend(cloudBackend: CloudSyncBackend?) {
+        backend = cloudBackend
+    }
+
+    fun backend(): CloudSyncBackend? = backend
+
+    val isConfigured: Boolean get() = backend != null
+
+    fun markDirty() {
+        dirtyGeneration++
+        prefs?.edit()?.putBoolean(KEY_DIRTY, true)?.apply()
+    }
+
+    fun isDirty(): Boolean = prefs?.getBoolean(KEY_DIRTY, false) ?: false
+
+    fun clearDirty() {
+        prefs?.edit()?.putBoolean(KEY_DIRTY, false)?.apply()
+    }
+
+    fun lastSyncAt(): Long = prefs?.getLong(KEY_LAST_SYNC, 0L) ?: 0L
+
+    /** Fire-and-forget sync on an application-level scope (never holds an Activity/Context). */
+    fun requestSync() {
+        if (requestInFlight) return
+        if (AuthRepository.session() == null || backend == null) return
+        requestInFlight = true
+        scope.launch {
+            var retry = false
+            try {
+                val outcome = syncNow()
+                retry = outcome is SyncOutcome.Synced && isDirty()
+            } finally {
+                requestInFlight = false
+                if (retry) requestSync()
+            }
+        }
+    }
+
+    suspend fun syncNow(): SyncOutcome = mutex.withLock {
+        val session = AuthRepository.session() ?: return@withLock SyncOutcome.NotLoggedIn
+        val cloud = backend ?: return@withLock SyncOutcome.NotConfigured
+        var lastOutcome: SyncOutcome = SyncOutcome.Failed("Sincronizzazione non riuscita")
+        var pass = 0
+        while (pass < MAX_PASSES) {
+            pass++
+            val local = buildLocalPayload()
+            val generation = dirtyGeneration
+            val outcome = SyncEngine.syncOnce(local, session.token, cloud)
+            if (outcome !is SyncOutcome.Synced) return@withLock outcome
+
+            // Fold any local change that happened during the network round trip.
+            val latest = buildLocalPayload()
+            val merged = if (latest != local) SyncMergePolicy.merge(latest, outcome.merged) else outcome.merged
+            WatchStore.applyMerged(merged)
+            EpisodeCache.mergeIndex(merged.episodeIndex)
+            prefs?.edit()?.putLong(KEY_LAST_SYNC, System.currentTimeMillis())?.apply()
+
+            val clean = dirtyGeneration == generation && latest == local
+            if (clean) {
+                prefs?.edit()?.putBoolean(KEY_DIRTY, false)?.apply()
+                return@withLock outcome
+            }
+            // Local change arrived mid-sync: keep the flag set and push it in the next pass.
+            prefs?.edit()?.putBoolean(KEY_DIRTY, true)?.apply()
+            lastOutcome = outcome.copy(merged = merged)
+        }
+        lastOutcome
+    }
+
+    private fun buildLocalPayload(): SyncPayload {
+        val entries = WatchStore.continueEntries()
+        val watched = WatchStore.watchedIds().sorted()
+        val index = EpisodeCache.indexEntries(SyncMergePolicy.MAX_EPISODE_INDEX)
+        val updatedAt = maxOf(
+            WatchStore.updatedAt(),
+            entries.maxOfOrNull { it.updatedAt } ?: 0L,
+            index.maxOfOrNull { it.updatedAtMs } ?: 0L,
+        )
+        return SyncPayload(
+            version = SyncPayloadCodec.CURRENT_VERSION,
+            continueEntries = entries,
+            watchedIds = watched,
+            episodeIndex = index,
+            updatedAtMs = updatedAt,
+        )
+    }
+
+    @VisibleForTesting
+    fun resetForTests() {
+        prefs = null
+        backend = null
+        requestInFlight = false
+        dirtyGeneration = 0L
+    }
+}

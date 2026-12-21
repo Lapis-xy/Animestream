@@ -2,12 +2,10 @@ package com.animestream.tv.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /**
@@ -16,13 +14,15 @@ import java.net.URLEncoder
  * Verified live against the portal:
  *  - catalogue/search: `GET /api/archive?page=&query=&sort_by=&language=&status=`
  *  - episodes:         `GET /api/anime/{id}/episodes?start=N` (start is an episode-number
- *                      range filter and `total` is the highest episode number, so the loop
- *                      advances by `tab_size` until start passes total)
+ *                      range filter and `total` is the highest episode number, so pages
+ *                      advance by `tab_size` until start passes total)
  *  - renditions:       `GET /api/episodes/{episodeId}/downloads` (must contain the video id)
  *  - file:             `GET /episode-videos/{videoId}/download?quality=N` -> 302 Location
- *                      pointing at a signed MP4 URL valid 24h
+ *                      pointing at a signed MP4/HLS URL valid 24h
  *
- * The portal accepts 60 requests/minute per IP, so every call goes through [pace].
+ * The portal accepts 60 requests/minute per IP. Requests go through an adaptive token
+ * bucket (short bursts allowed, sustained rate ~57/min); HTTP 429 waits for Retry-After
+ * or an exponential backoff. All traffic shares one OkHttp connection pool and TLS stack.
  */
 object AnimeUnityApi {
 
@@ -36,15 +36,19 @@ object AnimeUnityApi {
         "https://www.animeunity.it",
     )
 
-    private const val MIN_INTERVAL_MS = 1050L
-    private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 25_000
+    private const val REFILL_INTERVAL_MS = 1050L
+    private const val BUCKET_CAPACITY = 8
+    private const val MAX_429_RETRIES = 3
+    private const val EPISODES_PAGE_SAFETY_LIMIT = 200
+    private const val DEFAULT_TAB_SIZE = 120
 
     @Volatile
     private var domainIndex = 0
 
-    private val paceLock = Mutex()
-    private var lastRequestAtMs = 0L
+    private val rateLimiter = TokenBucketRateLimiter(
+        capacity = BUCKET_CAPACITY,
+        refillIntervalMs = REFILL_INTERVAL_MS,
+    )
 
     val baseUrl: String get() = DOMAINS[domainIndex]
 
@@ -70,15 +74,28 @@ object AnimeUnityApi {
         AnimeUnityParser.parseArchive(apiGet("/api/archive", params))
     }
 
+    /**
+     * Fetches one episode block starting at [start] (1, 1 + tab_size, …). Used by the
+     * detail screen to load episodes lazily and by the cache revalidation (first page only).
+     */
+    suspend fun episodePage(animeId: Long, start: Int): EpisodePage = withContext(Dispatchers.IO) {
+        val safeStart = start.coerceAtLeast(1)
+        AnimeUnityParser.parseEpisodes(
+            apiGet("/api/anime/$animeId/episodes", mapOf("start" to safeStart.toString()))
+        )
+    }
+
+    /**
+     * Convenience full download kept for callers that need every episode at once (tests,
+     * fallback). The detail screen uses [episodePage] plus [EpisodeCache] instead.
+     */
     suspend fun episodes(animeId: Long, knownCount: Int = 0): List<Episode> = withContext(Dispatchers.IO) {
         val all = LinkedHashMap<Long, Episode>()
         var start = 1
-        var tabSize = 120
+        var tabSize = DEFAULT_TAB_SIZE
         var total: Int? = null
-        for (i in 0 until 200) { // no series is longer than 24000 episodes
-            val page = AnimeUnityParser.parseEpisodes(
-                apiGet("/api/anime/$animeId/episodes", mapOf("start" to start.toString()))
-            )
+        for (i in 0 until EPISODES_PAGE_SAFETY_LIMIT) {
+            val page = episodePage(animeId, start)
             if (page.tabSize > 0) tabSize = page.tabSize
             if (total == null) total = if (page.total > 0) page.total else knownCount
             for (ep in page.episodes) if (!all.containsKey(ep.id)) all[ep.id] = ep
@@ -94,7 +111,7 @@ object AnimeUnityApi {
         AnimeUnityParser.parseDownloads(body, videoId)
     }
 
-    /** Resolves the signed MP4 URL, reading the redirect Location without following it. */
+    /** Resolves the signed stream URL, reading the redirect Location without following it. */
     suspend fun resolve(videoId: Long, quality: Int): ResolvedStream = withContext(Dispatchers.IO) {
         val result = request(
             path = "/episode-videos/$videoId/download",
@@ -126,32 +143,42 @@ object AnimeUnityApi {
     ): HttpResult {
         var attemptsLeft = DOMAINS.size
         var lastError: IOException? = null
+        val client = if (followRedirects) HttpClient.base else HttpClient.noRedirects
         while (attemptsLeft > 0) {
             val base = DOMAINS[domainIndex]
             val url = buildUrl(base, path, params)
-            pace()
-            val result = try {
-                http(url, followRedirects)
-            } catch (e: IOException) {
-                lastError = e
+            var result: HttpResult? = null
+            var rateLimited = false
+            var attempt = 0
+            while (true) {
+                rateLimiter.acquire()
+                val response = try {
+                    http(client, url)
+                } catch (e: IOException) {
+                    lastError = e
+                    null
+                }
+                if (response == null) break
+                if (response.code == 429) {
+                    if (attempt >= MAX_429_RETRIES) {
+                        rateLimited = true
+                        break
+                    }
+                    val waitMs = RetryPolicy.retryDelayMs(attempt, response.retryAfterMs)
+                    rateLimiter.penalize(waitMs)
+                    delay(waitMs)
+                    attempt++
+                    continue
+                }
+                result = response
+                break
+            }
+            if (rateLimited) throw IOException("Troppe richieste (HTTP 429)")
+            if (result == null) {
+                // Network failure: try the next mirror.
                 domainIndex = (domainIndex + 1) % DOMAINS.size
                 attemptsLeft--
                 continue
-            }
-            if (result.code == 429) {
-                // "Wait", not a failure: honour Retry-After once on the same URL.
-                delay(if (result.retryAfterMs in 1..60_000) result.retryAfterMs else 5_000L)
-                pace()
-                val retry = try {
-                    http(url, followRedirects)
-                } catch (e: IOException) {
-                    lastError = e
-                    domainIndex = (domainIndex + 1) % DOMAINS.size
-                    attemptsLeft--
-                    continue
-                }
-                if (retry.code == 429) throw IOException("Troppe richieste (HTTP 429)")
-                return retry
             }
             if (result.code >= 500) {
                 lastError = IOException("HTTP ${result.code}")
@@ -164,33 +191,24 @@ object AnimeUnityApi {
         throw IOException("Impossibile raggiungere AnimeUnity: ${lastError?.message ?: "rete non disponibile"}")
     }
 
-    private suspend fun pace() = paceLock.withLock {
-        val now = System.nanoTime() / 1_000_000
-        val wait = lastRequestAtMs + MIN_INTERVAL_MS - now
-        if (wait > 0) delay(wait)
-        lastRequestAtMs = System.nanoTime() / 1_000_000
-    }
-
-    private fun http(url: String, followRedirects: Boolean): HttpResult {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            instanceFollowRedirects = followRedirects
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json, text/plain, */*")
-            setRequestProperty("Accept-Language", "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7")
-        }
-        return try {
-            val code = conn.responseCode
-            val location = conn.getHeaderField("Location")
-            val retryAfterSec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+    private suspend fun http(client: OkHttpClient, url: String): HttpResult {
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7")
+            .build()
+        client.newCall(request).awaitResponse().use { response ->
+            val retryAfterSec = response.header("Retry-After")?.trim()?.toLongOrNull()
             val retryAfterMs = if (retryAfterSec != null && retryAfterSec in 1..60) retryAfterSec * 1000 else 0L
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            HttpResult(code, body, location, retryAfterMs)
-        } finally {
-            conn.disconnect()
+            val body = response.body?.string().orEmpty()
+            return HttpResult(
+                code = response.code,
+                body = body,
+                location = response.header("Location"),
+                retryAfterMs = retryAfterMs,
+            )
         }
     }
 

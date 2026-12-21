@@ -115,9 +115,37 @@ data class Episode(val id: Long, val number: String, val videos: List<VideoTrack
         return videos.firstOrNull()
     }
 
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("number", number)
+        put("videos", JSONArray().apply {
+            for (v in videos) {
+                put(JSONObject().apply {
+                    put("id", v.id)
+                    put("language", v.language)
+                    put("runtime", v.runtimeSec)
+                })
+            }
+        })
+    }
+
     companion object {
         /** Same preference order as the reference desktop client: Italian first, then Japanese. */
         val DEFAULT_LANGUAGES = listOf("ita", "jpn")
+
+        fun fromJson(o: JSONObject): Episode? {
+            val id = o.optLong("id", 0)
+            if (id <= 0) return null
+            val videosArr = o.optJSONArray("videos") ?: JSONArray()
+            val videos = ArrayList<VideoTrack>(videosArr.length())
+            for (i in 0 until videosArr.length()) {
+                val v = videosArr.optJSONObject(i) ?: continue
+                val vid = v.optLong("id", 0)
+                if (vid <= 0) continue
+                videos.add(VideoTrack(vid, v.optString("language"), v.optInt("runtime", 0)))
+            }
+            return Episode(id, o.optString("number"), videos)
+        }
     }
 }
 

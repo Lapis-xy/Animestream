@@ -2,9 +2,10 @@ package com.animestream.tv.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Looks up an AniList YouTube trailer id for an anime. AnimeUnity records already carry
@@ -15,6 +16,7 @@ object AniListApi {
 
     private const val ENDPOINT = "https://graphql.anilist.co"
     private const val QUERY = "query(\$id:Int){Media(id:\$id,type:ANIME){trailer{id site}}}"
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     suspend fun trailer(anilistId: Long): String? = withContext(Dispatchers.IO) {
         try {
@@ -22,20 +24,16 @@ object AniListApi {
                 .put("query", QUERY)
                 .put("variables", JSONObject().put("id", anilistId))
                 .toString()
-            val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 10_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", AnimeUnityApi.USER_AGENT)
-            }
-            try {
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                if (code !in 200..299) return@withContext null
-                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val request = Request.Builder()
+                .url(ENDPOINT)
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("User-Agent", AnimeUnityApi.USER_AGENT)
+                .build()
+            HttpClient.base.newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val text = response.body?.string() ?: return@withContext null
                 val trailer = JSONObject(text)
                     .optJSONObject("data")
                     ?.optJSONObject("Media")
@@ -43,9 +41,9 @@ object AniListApi {
                     ?: return@withContext null
                 if (!"youtube".equals(trailer.optString("site"), ignoreCase = true)) return@withContext null
                 trailer.optString("id").takeIf { it.isNotBlank() && it != "null" }
-            } finally {
-                conn.disconnect()
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }

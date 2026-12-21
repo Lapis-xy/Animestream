@@ -1,0 +1,309 @@
+package com.animestream.tv.data
+
+import kotlinx.coroutines.CancellationException
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/** Compact per-anime entry shared across devices (no episodes, only count + base metadata). */
+data class EpisodeIndexEntry(
+    val animeId: Long,
+    val title: String,
+    val posterUrl: String,
+    val totalEpisodes: Int,
+    val updatedAtMs: Long,
+)
+
+data class AuthSession(
+    val accountId: String,
+    val displayName: String,
+    val token: String,
+    val linkedAtMs: Long,
+)
+
+data class DeviceCodeChallenge(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUrl: String,
+    val expiresInSec: Int,
+    val intervalSec: Int,
+)
+
+sealed class DeviceTokenResult {
+    data class Authorized(val session: AuthSession) : DeviceTokenResult()
+    object Pending : DeviceTokenResult()
+    data class Failed(val message: String) : DeviceTokenResult()
+}
+
+/**
+ * Cloud contract. Implementations must be stateless/thread-safe and may throw on network
+ * errors; [SyncEngine] turns any exception into an offline-safe failure.
+ */
+interface CloudSyncBackend {
+    suspend fun requestDeviceCode(): DeviceCodeChallenge
+    suspend fun pollDeviceToken(deviceCode: String): DeviceTokenResult
+
+    /** GZIP bytes of the last snapshot, or null when the account has none yet. */
+    suspend fun downloadSnapshot(token: String): ByteArray?
+
+    /** Uploads a GZIP payload; returns true on 2xx. */
+    suspend fun uploadSnapshot(token: String, gzipPayload: ByteArray): Boolean
+}
+
+/** Account-wide state shared between devices; compressed with GZIP on the wire. */
+data class SyncPayload(
+    val version: Int = 1,
+    val continueEntries: List<ContinueEntry> = emptyList(),
+    val watchedIds: List<Long> = emptyList(),
+    val episodeIndex: List<EpisodeIndexEntry> = emptyList(),
+    val updatedAtMs: Long = 0L,
+)
+
+internal fun SyncPayload.toJson(): JSONObject = JSONObject().apply {
+    put("version", version)
+    put("updatedAtMs", updatedAtMs)
+    put("continueEntries", JSONArray().apply { for (e in continueEntries) put(e.toJsonObject()) })
+    put("watchedIds", JSONArray().apply { for (id in watchedIds) put(id) })
+    put("episodeIndex", JSONArray().apply {
+        for (e in episodeIndex) {
+            put(JSONObject().apply {
+                put("animeId", e.animeId)
+                put("title", e.title)
+                put("posterUrl", e.posterUrl)
+                put("totalEpisodes", e.totalEpisodes)
+                put("updatedAtMs", e.updatedAtMs)
+            })
+        }
+    })
+}
+
+internal fun syncPayloadFromJson(o: JSONObject): SyncPayload {
+    val contArr = o.optJSONArray("continueEntries") ?: JSONArray()
+    val cont = ArrayList<ContinueEntry>(contArr.length())
+    for (i in 0 until contArr.length()) {
+        contArr.optJSONObject(i)?.let { cont.add(continueEntryFromJson(it)) }
+    }
+    val watchedArr = o.optJSONArray("watchedIds") ?: JSONArray()
+    val watched = ArrayList<Long>(watchedArr.length())
+    for (i in 0 until watchedArr.length()) {
+        val id = watchedArr.optLong(i, 0L)
+        if (id > 0) watched.add(id)
+    }
+    val indexArr = o.optJSONArray("episodeIndex") ?: JSONArray()
+    val index = ArrayList<EpisodeIndexEntry>(indexArr.length())
+    for (i in 0 until indexArr.length()) {
+        val e = indexArr.optJSONObject(i) ?: continue
+        val animeId = e.optLong("animeId", 0L)
+        if (animeId <= 0) continue
+        index.add(
+            EpisodeIndexEntry(
+                animeId = animeId,
+                title = e.optString("title"),
+                posterUrl = e.optString("posterUrl"),
+                totalEpisodes = e.optInt("totalEpisodes", 0),
+                updatedAtMs = e.optLong("updatedAtMs", 0L),
+            )
+        )
+    }
+    return SyncPayload(
+        version = o.optInt("version", 1),
+        continueEntries = cont,
+        watchedIds = watched,
+        episodeIndex = index,
+        updatedAtMs = o.optLong("updatedAtMs", 0L),
+    )
+}
+
+internal fun gzip(data: ByteArray): ByteArray {
+    val out = ByteArrayOutputStream()
+    GZIPOutputStream(out).use { it.write(data) }
+    return out.toByteArray()
+}
+
+/** Inflates [data] refusing anything larger than [maxBytes] (zip-bomb guard on low-RAM TV). */
+internal fun gunzip(data: ByteArray, maxBytes: Int): ByteArray? {
+    GZIPInputStream(ByteArrayInputStream(data)).use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+}
+
+object SyncPayloadCodec {
+    const val CURRENT_VERSION = 1
+    private const val MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+
+    fun encode(payload: SyncPayload): ByteArray =
+        gzip(payload.toJson().toString().toByteArray(Charsets.UTF_8))
+
+    fun decode(bytes: ByteArray): SyncPayload? = try {
+        val raw = gunzip(bytes, MAX_DECOMPRESSED_BYTES) ?: return null
+        val payload = syncPayloadFromJson(JSONObject(String(raw, Charsets.UTF_8)))
+        if (payload.version > CURRENT_VERSION) null else payload
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** Import/export token: a GZIP+Base64 snapshot of the session, small enough to copy by hand. */
+object AuthTokenCodec {
+    private const val VERSION = 1
+    private const val MAX_BYTES = 64 * 1024
+
+    fun encode(session: AuthSession): String {
+        val json = JSONObject().apply {
+            put("version", VERSION)
+            put("accountId", session.accountId)
+            put("displayName", session.displayName)
+            put("token", session.token)
+            put("linkedAtMs", session.linkedAtMs)
+        }.toString().toByteArray(Charsets.UTF_8)
+        return gzip(json).toByteString().base64()
+    }
+
+    fun decode(token: String): AuthSession? {
+        return try {
+            val cleaned = token.filterNot { it.isWhitespace() }
+            val bytes = cleaned.decodeBase64()?.toByteArray() ?: return null
+            val raw = gunzip(bytes, MAX_BYTES) ?: return null
+            val o = JSONObject(String(raw, Charsets.UTF_8))
+            if (o.optInt("version", 0) != VERSION) return null
+            val accountId = o.optString("accountId").trim()
+            val access = o.optString("token").trim()
+            if (accountId.isEmpty() || access.isEmpty()) {
+                null
+            } else {
+                AuthSession(
+                    accountId = accountId,
+                    displayName = o.optString("displayName"),
+                    token = access,
+                    linkedAtMs = o.optLong("linkedAtMs", 0L),
+                )
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * Deterministic, commutative merge used on every device:
+ *  - continue watching: per episode the newest `updatedAt` wins; equal timestamps fall back
+ *    to the greater position/duration and then to a stable field order;
+ *  - watched episodes: union (sorted by id, keeping the newest [MAX_WATCHED]);
+ *  - episode index: per anime the higher total, then the newer timestamp, then a stable order.
+ * Merging the same inputs in any order yields the same payload.
+ */
+object SyncMergePolicy {
+    const val MAX_CONTINUE = 40
+    const val MAX_WATCHED = 3000
+    const val MAX_EPISODE_INDEX = 200
+
+    fun merge(local: SyncPayload, remote: SyncPayload): SyncPayload {
+        val updatedAt = maxOf(local.updatedAtMs, remote.updatedAtMs)
+
+        val continueById = HashMap<Long, ContinueEntry>()
+        for (entry in local.continueEntries + remote.continueEntries) {
+            val previous = continueById[entry.episodeId]
+            continueById[entry.episodeId] = if (previous == null) entry else newerContinue(previous, entry)
+        }
+        val continueEntries = continueById.values
+            .sortedWith(compareByDescending<ContinueEntry> { it.updatedAt }.thenByDescending { it.episodeId })
+            .take(MAX_CONTINUE)
+
+        val watched = (local.watchedIds + remote.watchedIds)
+            .filter { it > 0L }
+            .distinct()
+            .sorted()
+            .let { if (it.size > MAX_WATCHED) it.takeLast(MAX_WATCHED) else it }
+
+        val indexById = HashMap<Long, EpisodeIndexEntry>()
+        for (entry in local.episodeIndex + remote.episodeIndex) {
+            if (entry.animeId <= 0L) continue
+            val previous = indexById[entry.animeId]
+            indexById[entry.animeId] = if (previous == null) entry else betterIndex(previous, entry)
+        }
+        val episodeIndex = indexById.values
+            .sortedWith(
+                compareByDescending<EpisodeIndexEntry> { it.updatedAtMs }
+                    .thenByDescending { it.totalEpisodes }
+                    .thenBy { it.animeId }
+            )
+            .take(MAX_EPISODE_INDEX)
+
+        return SyncPayload(
+            version = maxOf(local.version, remote.version),
+            continueEntries = continueEntries,
+            watchedIds = watched,
+            episodeIndex = episodeIndex,
+            updatedAtMs = updatedAt,
+        )
+    }
+
+    private fun newerContinue(a: ContinueEntry, b: ContinueEntry): ContinueEntry = when {
+        a.updatedAt != b.updatedAt -> if (a.updatedAt > b.updatedAt) a else b
+        a.positionMs != b.positionMs -> if (a.positionMs > b.positionMs) a else b
+        a.durationMs != b.durationMs -> if (a.durationMs > b.durationMs) a else b
+        else -> if (continueKey(a) >= continueKey(b)) a else b
+    }
+
+    private fun continueKey(e: ContinueEntry): String = listOf(
+        e.animeId, e.slug, e.title, e.posterUrl, e.videoId, e.episodeNumber, e.language, e.quality,
+    ).joinToString("|")
+
+    private fun betterIndex(a: EpisodeIndexEntry, b: EpisodeIndexEntry): EpisodeIndexEntry = when {
+        a.totalEpisodes != b.totalEpisodes -> if (a.totalEpisodes > b.totalEpisodes) a else b
+        a.updatedAtMs != b.updatedAtMs -> if (a.updatedAtMs > b.updatedAtMs) a else b
+        else -> if (indexKey(a) >= indexKey(b)) a else b
+    }
+
+    private fun indexKey(e: EpisodeIndexEntry): String = listOf(e.title, e.posterUrl).joinToString("|")
+}
+
+sealed class SyncOutcome {
+    data class Synced(val merged: SyncPayload, val uploaded: Boolean) : SyncOutcome()
+    data class Failed(val message: String) : SyncOutcome()
+    object NotLoggedIn : SyncOutcome()
+    object NotConfigured : SyncOutcome()
+}
+
+/** Pure cloud round-trip: download -> decode -> deterministic merge -> upload only if needed. */
+object SyncEngine {
+
+    suspend fun syncOnce(local: SyncPayload, token: String, backend: CloudSyncBackend): SyncOutcome {
+        return try {
+            val remoteBytes = backend.downloadSnapshot(token)
+            val remote = remoteBytes?.let { SyncPayloadCodec.decode(it) }
+            if (remoteBytes != null && remote == null) {
+                return SyncOutcome.Failed("Snapshot remoto non valido")
+            }
+            val merged = if (remote != null) SyncMergePolicy.merge(local, remote) else local
+            val needsUpload = remote == null || merged != remote
+            if (needsUpload) {
+                if (!backend.uploadSnapshot(token, SyncPayloadCodec.encode(merged))) {
+                    return SyncOutcome.Failed("Caricamento dello snapshot non riuscito")
+                }
+                SyncOutcome.Synced(merged, uploaded = true)
+            } else {
+                SyncOutcome.Synced(merged, uploaded = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SyncOutcome.Failed(e.message ?: "Errore di sincronizzazione")
+        }
+    }
+}
