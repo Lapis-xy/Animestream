@@ -20,4 +20,45 @@
         android:text="Trailer · Indietro per uscire"
         android:textColor="#CCFFFFFF"
         android:textSize="11sp" />
+
+    <LinearLayout
+        android:id="@+id/errorPanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingLeft="32dp"
+        android:paddingTop="24dp"
+        android:paddingRight="32dp"
+        android:paddingBottom="24dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvTrailerError"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:maxWidth="520dp"
+            android:text="Il trailer non può essere riprodotto in questa WebView."
+            android:textColor="@color/text_soft"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/btnOpenExternal"
+            style="@style/BtnPrimary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Apri il trailer in un'app esterna" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:fontFamily="monospace"
+            android:text="Indietro per tornare alla scheda"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+    </LinearLayout>
 </FrameLayout>

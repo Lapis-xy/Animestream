@@ -16,10 +16,27 @@ class EpisodeAdapter(
 ) : RecyclerView.Adapter<EpisodeAdapter.VH>() {
 
     private val items = ArrayList<Pair<Episode, VideoTrack>>()
+    private var watchedIds: Set<Long> = emptySet()
+    private var continueIds: Set<Long> = emptySet()
 
     fun submit(list: List<Pair<Episode, VideoTrack>>) {
         items.clear()
         items.addAll(list)
+        refreshMarks()
+        notifyDataSetChanged()
+    }
+
+    /** Appends a lazily fetched block without resetting scroll position or focused row. */
+    fun append(list: List<Pair<Episode, VideoTrack>>) {
+        if (list.isEmpty()) return
+        val start = items.size
+        items.addAll(list)
+        refreshMarks()
+        notifyItemRangeInserted(start, list.size)
+    }
+
+    fun refreshWatchState() {
+        refreshMarks()
         notifyDataSetChanged()
     }
 
@@ -35,8 +52,8 @@ class EpisodeAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val (episode, track) = items[position]
-        val watched = WatchStore.isWatched(episode.id)
-        val inProgress = !watched && WatchStore.continueEntries().any { it.episodeId == episode.id }
+        val watched = episode.id in watchedIds
+        val inProgress = !watched && episode.id in continueIds
         val prefix = when {
             watched -> "✓  "
             inProgress -> "▶  "
@@ -44,6 +61,13 @@ class EpisodeAdapter(
         }
         holder.b.tvEp.text = "$prefix" + "Ep ${episode.number} · ${Format.langLabel(track.language)}"
         holder.b.root.setOnClickListener { onClick(episode, track) }
+    }
+
+    private fun refreshMarks() {
+        // Snapshot once per list change: parsing the store on every bind would make long
+        // series (500+ rows) slow on old TV boxes.
+        watchedIds = WatchStore.watchedEpisodeIdSet()
+        continueIds = WatchStore.continueEpisodeIds()
     }
 
     class VH(val b: ItemEpisodeBinding) : RecyclerView.ViewHolder(b.root)

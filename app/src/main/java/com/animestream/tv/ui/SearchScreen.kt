@@ -7,17 +7,20 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
-import com.animestream.tv.R
-import com.animestream.tv.data.AnimeRecord
+import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.data.AnimeUnityApi
+import com.animestream.tv.data.ArchivePage
+import com.animestream.tv.data.PagingPolicy
 import com.animestream.tv.databinding.ScreenSearchBinding
 import com.animestream.tv.util.tvFocus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
  * Search + browse grid. Query goes to `/api/archive?query=`; "Doppiati" asks the API for
- * `language=ita`; "Sottotitolati" is applied on the returned page (the API cannot express
- * "not dubbed"). With an empty box it shows what is trending so the tab is never blank.
+ * `language=ita`; "Sottotitolati" is applied on every returned page (the API cannot
+ * express "not dubbed"). With an empty box it shows what is trending so the tab is never
+ * blank. Reaching the bottom of the grid fetches the next page (infinite scroll).
  */
 class SearchScreen(private val activity: MainActivity) : Screen {
 
@@ -30,6 +33,12 @@ class SearchScreen(private val activity: MainActivity) : Screen {
     private var filter = Filter.ALL
     private var searchToken = 0
     private var loadedOnce = false
+
+    private var currentQuery = ""
+    private var currentPage = 1
+    private var lastPage = 1
+    private var loading = false
+    private var loadingMore = false
 
     init {
         b.rvResults.layoutManager = GridLayoutManager(activity, spanCount())
@@ -52,6 +61,21 @@ class SearchScreen(private val activity: MainActivity) : Screen {
                 false
             }
         }
+        b.rvResults.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? GridLayoutManager ?: return
+                val lastVisible = lm.findLastVisibleItemPosition()
+                if (PagingPolicy.shouldLoadMore(
+                        lastVisibleItem = lastVisible,
+                        itemCount = adapter.itemCountNow(),
+                        loading = loading || loadingMore,
+                        hasMore = currentPage < lastPage,
+                    )
+                ) {
+                    loadNextPage()
+                }
+            }
+        })
     }
 
     private fun spanCount(): Int =
@@ -70,44 +94,103 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         imm?.hideSoftInputFromWindow(b.etQuery.windowToken, 0)
     }
 
+    private fun setStatusAction(action: (() -> Unit)?) {
+        b.tvStatus.isFocusable = action != null
+        b.tvStatus.isClickable = action != null
+        b.tvStatus.setOnClickListener(if (action != null) View.OnClickListener { action() } else null)
+    }
+
+    private suspend fun fetchPage(query: String, page: Int): ArchivePage {
+        val result = when {
+            query.isNotEmpty() ->
+                AnimeUnityApi.archive(query = query, language = if (filter == Filter.DUB) "ita" else null, page = page)
+            filter == Filter.DUB -> AnimeUnityApi.archive(language = "ita", sortBy = "members", page = page)
+            else -> AnimeUnityApi.archive(sortBy = "members", page = page)
+        }
+        return if (filter == Filter.SUB) result.copy(items = result.items.filter { !it.dubbed }) else result
+    }
+
     private fun doSearch() {
         hideKeyboard()
         val query = b.etQuery.text?.toString()?.trim().orEmpty()
         val token = ++searchToken
+        currentQuery = query
+        currentPage = 1
+        lastPage = 1
+        loading = true
+        loadingMore = false
         b.progress.visibility = View.VISIBLE
         b.tvStatus.text = "Ricerca in corso…"
-        b.tvStatus.isFocusable = false
-        b.tvStatus.isClickable = false
-        b.tvStatus.setOnClickListener(null)
+        setStatusAction(null)
         activity.lifecycleScope.launch {
-            val result = runCatching {
-                val page = when {
-                    query.isNotEmpty() ->
-                        AnimeUnityApi.archive(query = query, language = if (filter == Filter.DUB) "ita" else null)
-                    filter == Filter.DUB -> AnimeUnityApi.archive(language = "ita", sortBy = "members")
-                    else -> AnimeUnityApi.archive(sortBy = "members")
-                }
-                var items: List<AnimeRecord> = page.items
-                if (filter == Filter.SUB) items = items.filter { !it.dubbed }
-                items
+            val result = try {
+                Result.success(fetchPage(query, 1))
+            } catch (e: CancellationException) {
+                loading = false
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             }
             if (token != searchToken) return@launch
+            loading = false
             b.progress.visibility = View.GONE
-            result.onSuccess { items ->
-                adapter.submit(items)
-                b.tvStatus.text = when {
-                    items.isEmpty() -> "Nessun risultato"
-                    query.isEmpty() && filter == Filter.ALL -> "Di tendenza  ·  ${items.size} titoli"
-                    query.isEmpty() -> "${items.size} titoli"
-                    else -> "${items.size} risultati per «$query»"
-                }
+            result.onSuccess { page ->
+                adapter.submit(page.items)
+                currentPage = maxOf(page.currentPage, 1)
+                lastPage = maxOf(page.lastPage, currentPage)
+                updateStatus(query, adapter.itemCountNow())
+                // A page can be empty only after the client-side "Sottotitolati" filter:
+                // keep fetching until something is shown or there are no more pages.
+                if (page.items.isEmpty() && currentPage < lastPage) loadNextPage()
             }.onFailure { e ->
                 adapter.submit(emptyList())
                 b.tvStatus.text = "⚠ ${e.message ?: "Errore di rete"} — premi OK per riprovare"
-                b.tvStatus.isFocusable = true
-                b.tvStatus.isClickable = true
-                b.tvStatus.setOnClickListener { doSearch() }
+                setStatusAction { doSearch() }
             }
+        }
+    }
+
+    private fun loadNextPage() {
+        if (loading || loadingMore) return
+        if (currentPage >= lastPage) return
+        val token = searchToken
+        val next = currentPage + 1
+        val query = currentQuery
+        loadingMore = true
+        activity.lifecycleScope.launch {
+            val result = try {
+                Result.success(fetchPage(query, next))
+            } catch (e: CancellationException) {
+                loadingMore = false
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            loadingMore = false
+            if (token != searchToken) return@launch
+            result.onSuccess { page ->
+                adapter.append(page.items)
+                currentPage = maxOf(page.currentPage, next)
+                lastPage = maxOf(page.lastPage, currentPage)
+                updateStatus(query, adapter.itemCountNow())
+                if (page.items.isEmpty() && currentPage < lastPage) loadNextPage()
+            }.onFailure { e ->
+                // Keep the results already on screen; the TV user can press OK on the
+                // status line (or scroll again) to retry the failed page.
+                b.tvStatus.text =
+                    "⚠ ${e.message ?: "Errore di rete"} · ${adapter.itemCountNow()} titoli — premi OK per riprovare"
+                setStatusAction { loadNextPage() }
+            }
+        }
+    }
+
+    private fun updateStatus(query: String, count: Int) {
+        setStatusAction(null)
+        b.tvStatus.text = when {
+            count == 0 && currentPage >= lastPage -> "Nessun risultato"
+            query.isEmpty() && filter == Filter.ALL -> "Di tendenza  ·  $count titoli"
+            query.isEmpty() -> "$count titoli"
+            else -> "$count risultati per «$query»"
         }
     }
 

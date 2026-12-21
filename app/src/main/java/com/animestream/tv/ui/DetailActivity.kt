@@ -7,10 +7,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.data.AniListApi
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.AnimeUnityApi
 import com.animestream.tv.data.Episode
+import com.animestream.tv.data.EpisodeCache
+import com.animestream.tv.data.EpisodeCacheEntry
+import com.animestream.tv.data.EpisodeCachePolicy
+import com.animestream.tv.data.EpisodeRepository
+import com.animestream.tv.data.PagingPolicy
 import com.animestream.tv.data.QualityPolicy
 import com.animestream.tv.data.VideoTrack
 import com.animestream.tv.data.WatchStore
@@ -19,12 +25,19 @@ import com.animestream.tv.util.Format
 import com.animestream.tv.util.ImageLoader
 import com.animestream.tv.util.parseHexColor
 import com.animestream.tv.util.tvFocus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Anime page: banner, plot, edition chips (Italian dub / original sub when both exist),
  * trailer button and the episode grid. Picking an episode asks the portal for its
- * renditions, lets the user choose the quality and resolves a signed MP4 URL to play.
+ * renditions, lets the user choose the quality and resolves a signed stream URL to play.
+ *
+ * Episodes are cached on disk: cached blocks render immediately (stale-while-revalidate),
+ * only the first page is checked in background, and further blocks are fetched lazily
+ * when the user scrolls near the end of the grid.
  */
 class DetailActivity : ComponentActivity() {
 
@@ -33,10 +46,13 @@ class DetailActivity : ComponentActivity() {
     private lateinit var adapter: EpisodeAdapter
 
     private var episodes: List<Episode> = emptyList()
+    private var episodeEntry: EpisodeCacheEntry? = null
     private var editionOptions: List<String> = emptyList()
     private var edition: String? = null
     private var trailerId: String? = null
     private var busy = false
+    private var loadingMore = false
+    private var revalidating = false
     private var retryAction: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +74,23 @@ class DetailActivity : ComponentActivity() {
         b.rvEpisodes.layoutManager = GridLayoutManager(this, spanCount())
         b.rvEpisodes.adapter = adapter
         b.rvEpisodes.itemAnimator = null
+        b.rvEpisodes.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? GridLayoutManager ?: return
+                val lastVisible = lm.findLastVisibleItemPosition()
+                val hasMore = episodeEntry?.let { EpisodeCachePolicy.nextBlockStart(it) != null } == true
+                if (PagingPolicy.shouldLoadMore(
+                        lastVisibleItem = lastVisible,
+                        itemCount = adapter.itemCount,
+                        loading = loadingMore || revalidating,
+                        hasMore = hasMore,
+                        prefetchDistance = EPISODE_PREFETCH,
+                    )
+                ) {
+                    loadNextBlock()
+                }
+            }
+        })
 
         b.btnWatch.tvFocus(1.05f, false)
         b.btnTrailer.tvFocus(1.05f, false)
@@ -78,7 +111,7 @@ class DetailActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::adapter.isInitialized && episodes.isNotEmpty()) adapter.notifyDataSetChanged()
+        if (::adapter.isInitialized && episodes.isNotEmpty()) adapter.refreshWatchState()
     }
 
     private fun spanCount(): Int = (resources.configuration.screenWidthDp / 150).coerceAtLeast(3)
@@ -97,9 +130,20 @@ class DetailActivity : ComponentActivity() {
             b.imgBanner.setBackgroundColor(it)
             b.imgPoster.setBackgroundColor(it)
         }
+        val density = resources.displayMetrics.density
         val widthPx = resources.displayMetrics.widthPixels.coerceAtMost(1280)
-        ImageLoader.load(b.imgBanner, record.bannerUrl.ifBlank { record.posterUrl }, widthPx)
-        ImageLoader.load(b.imgPoster, record.posterUrl, (120 * resources.displayMetrics.density).toInt().coerceAtLeast(120))
+        ImageLoader.load(
+            b.imgBanner,
+            record.bannerUrl.ifBlank { record.posterUrl },
+            widthPx,
+            (160 * density).toInt(),
+        )
+        ImageLoader.load(
+            b.imgPoster,
+            record.posterUrl,
+            (86 * density).toInt(),
+            (120 * density).toInt(),
+        )
     }
 
     /** Two editions only when the anime exists both dubbed (ita) and in another language. */
@@ -130,25 +174,83 @@ class DetailActivity : ComponentActivity() {
         b.rvEpisodes.post { b.rvEpisodes.getChildAt(0)?.requestFocus() }
     }
 
+    // ------------------------------------------------------------------ // EPISODES
+
     private fun loadEpisodes() {
         b.errorBox.visibility = View.GONE
         b.tvDetailStatus.text = "caricamento episodi…"
         lifecycleScope.launch {
-            val result = runCatching { AnimeUnityApi.episodes(record.id, record.episodeCount) }
-            result.onSuccess { list ->
-                episodes = list
-                renderEpisodes()
-            }.onFailure { e ->
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { EpisodeCache.load(record.id) }.getOrNull()
+            }
+            if (cached != null && cached.blocks.isNotEmpty()) {
+                episodeEntry = cached
+                renderEntry(cached, append = false)
+            }
+            revalidate(cached)
+        }
+    }
+
+    /** Fetches only the first page; the plan decides whether a tail refresh is needed. */
+    private suspend fun revalidate(cached: EpisodeCacheEntry?) {
+        revalidating = true
+        val result = try {
+            EpisodeRepository.revalidate(record, cached)
+        } catch (e: CancellationException) {
+            revalidating = false
+            throw e
+        } catch (e: Exception) {
+            revalidating = false
+            if (cached != null && cached.blocks.isNotEmpty()) {
+                episodeEntry = cached
+                renderEntry(cached, append = false)
+                b.tvDetailStatus.text = "offline · dati in cache"
+            } else {
                 episodes = emptyList()
+                episodeEntry = null
                 adapter.submit(emptyList())
                 b.tvEpisodesLabel.text = "Episodi"
                 b.tvDetailStatus.text = ""
                 showError("Impossibile caricare gli episodi.\n${e.message ?: "Errore di rete"}") { loadEpisodes() }
             }
+            return
+        }
+        revalidating = false
+        episodeEntry = result.entry
+        renderEntry(result.entry, append = false)
+        if (result.tailFailed) {
+            b.tvDetailStatus.text = "aggiornamento non riuscito · riapri la scheda per riprovare"
         }
     }
 
-    private fun renderEpisodes() {
+    private fun loadNextBlock() {
+        if (loadingMore || revalidating) return
+        val entry = episodeEntry ?: return
+        val nextStart = EpisodeCachePolicy.nextBlockStart(entry) ?: return
+        loadingMore = true
+        lifecycleScope.launch {
+            val updated = try {
+                EpisodeRepository.loadBlock(record.id, nextStart)
+            } catch (e: CancellationException) {
+                loadingMore = false
+                throw e
+            } catch (e: Exception) {
+                loadingMore = false
+                b.tvDetailStatus.text = "altri episodi non caricati · scorri per riprovare"
+                return@launch
+            }
+            loadingMore = false
+            episodeEntry = updated
+            renderEntry(updated, append = true)
+        }
+    }
+
+    private fun renderEntry(entry: EpisodeCacheEntry, append: Boolean) {
+        episodes = EpisodeCachePolicy.episodes(entry)
+        renderEpisodes(append)
+    }
+
+    private fun renderEpisodes(append: Boolean = false) {
         if (episodes.isEmpty()) {
             b.tvEpisodesLabel.text = "Episodi"
             b.tvDetailStatus.text = ""
@@ -163,12 +265,27 @@ class DetailActivity : ComponentActivity() {
             pairs = episodes.mapNotNull { ep -> ep.trackFor(null)?.let { ep to it } }
         }
         b.errorBox.visibility = View.GONE
-        adapter.submit(pairs)
+        if (append) {
+            val existing = adapter.current()
+            if (pairs.size > existing.size && pairs.subList(0, existing.size) == existing) {
+                adapter.append(pairs.subList(existing.size, pairs.size))
+            } else {
+                adapter.submit(pairs)
+            }
+        } else {
+            adapter.submit(pairs)
+        }
         b.tvEpisodesLabel.text = "Episodi (${pairs.size})"
-        b.tvDetailStatus.text = when {
+        val hasMore = episodeEntry?.let { EpisodeCachePolicy.nextBlockStart(it) != null } == true
+        val editionLabel = when {
             editionOptions.size > 1 && edition == "ita" -> "edizione doppiata"
             editionOptions.size > 1 && edition != null -> "edizione sottotitolata"
             else -> ""
+        }
+        b.tvDetailStatus.text = when {
+            hasMore && editionLabel.isNotEmpty() -> "$editionLabel · scorri per altri"
+            hasMore -> "scorri per altri episodi"
+            else -> editionLabel
         }
     }
 
@@ -209,14 +326,27 @@ class DetailActivity : ComponentActivity() {
         busy = true
         showOverlay("Recupero qualità…")
         lifecycleScope.launch {
-            val result = runCatching { AnimeUnityApi.renditions(episode.id, track.id) }
-            val renditions = result.getOrNull()
-            hideOverlay()
-            busy = false
-            if (renditions.isNullOrEmpty()) {
+            val renditions = try {
+                AnimeUnityApi.renditions(episode.id, track.id)
+            } catch (e: CancellationException) {
+                busy = false
+                throw e
+            } catch (e: Exception) {
+                hideOverlay()
+                busy = false
                 Toast.makeText(
                     this@DetailActivity,
-                    "Qualità non disponibili: ${result.exceptionOrNull()?.message ?: "nessuna resa"}",
+                    "Qualità non disponibili: ${e.message ?: "nessuna resa"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            hideOverlay()
+            busy = false
+            if (renditions.isEmpty()) {
+                Toast.makeText(
+                    this@DetailActivity,
+                    "Qualità non disponibili: nessuna resa",
                     Toast.LENGTH_LONG,
                 ).show()
                 return@launch
@@ -239,32 +369,38 @@ class DetailActivity : ComponentActivity() {
         busy = true
         showOverlay("Avvio dello streaming…")
         lifecycleScope.launch {
-            val result = runCatching { AnimeUnityApi.resolve(track.id, quality) }
-            hideOverlay()
-            busy = false
-            result.onSuccess { stream ->
-                val request = PlayerRequest(
-                    url = stream.url,
-                    episodeId = episode.id,
-                    videoId = track.id,
-                    quality = stream.quality,
-                    expiresAtSec = stream.expiresAtSec,
-                    animeId = record.id,
-                    slug = record.slug,
-                    animeTitle = record.title,
-                    posterUrl = record.posterUrl,
-                    episodeNumber = episode.number,
-                    language = track.language,
-                    positionMs = 0L,
-                )
-                startActivity(request.toIntent(this@DetailActivity))
-            }.onFailure { e ->
+            val stream = try {
+                AnimeUnityApi.resolve(track.id, quality)
+            } catch (e: CancellationException) {
+                busy = false
+                throw e
+            } catch (e: Exception) {
+                hideOverlay()
+                busy = false
                 Toast.makeText(
                     this@DetailActivity,
                     "Avvio non riuscito: ${e.message ?: "errore di rete"}",
                     Toast.LENGTH_LONG,
                 ).show()
+                return@launch
             }
+            hideOverlay()
+            busy = false
+            val request = PlayerRequest(
+                url = stream.url,
+                episodeId = episode.id,
+                videoId = track.id,
+                quality = stream.quality,
+                expiresAtSec = stream.expiresAtSec,
+                animeId = record.id,
+                slug = record.slug,
+                animeTitle = record.title,
+                posterUrl = record.posterUrl,
+                episodeNumber = episode.number,
+                language = track.language,
+                positionMs = 0L,
+            )
+            startActivity(request.toIntent(this@DetailActivity))
         }
     }
 
@@ -286,5 +422,6 @@ class DetailActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_RECORD = "record"
+        private const val EPISODE_PREFETCH = 12
     }
 }

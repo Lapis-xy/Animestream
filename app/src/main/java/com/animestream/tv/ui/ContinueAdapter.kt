@@ -1,7 +1,6 @@
 package com.animestream.tv.ui
 
 import android.view.LayoutInflater
-import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.data.ContinueEntry
@@ -49,18 +48,23 @@ class ContinueAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val entry = items[position]
         val b = holder.binding
-        val ctx = b.root.context
+        val density = b.root.resources.displayMetrics.density
         b.tvTitle.text = entry.title
         val pct = (entry.progress * 100).toInt().coerceIn(0, 100)
         b.tvSub.text = "Ep ${entry.episodeNumber}  ·  ${entry.quality}p  ·  $pct%"
         b.progress.progress = pct
         b.tvHint.text = hint
-        ImageLoader.load(b.imgPoster, entry.posterUrl, (100 * ctx.resources.displayMetrics.density).toInt())
+        ImageLoader.load(b.imgPoster, entry.posterUrl, (62 * density).toInt(), (88 * density).toInt())
         b.root.setOnClickListener { onClick(entry) }
         b.root.setOnLongClickListener {
             onLongClick(entry)
             true
         }
+    }
+
+    override fun onViewRecycled(holder: VH) {
+        ImageLoader.cancel(holder.binding.imgPoster)
+        super.onViewRecycled(holder)
     }
 
     class VH(val binding: ItemContinueCardBinding) : RecyclerView.ViewHolder(binding.root)

@@ -28,6 +28,19 @@ class AnimeCardAdapter(
         notifyDataSetChanged()
     }
 
+    /** Appends the next search page, skipping records already shown. */
+    fun append(list: List<AnimeRecord>) {
+        if (list.isEmpty()) return
+        val known = items.mapTo(HashSet()) { it.id }
+        val fresh = list.filter { it.id > 0L && known.add(it.id) }
+        if (fresh.isEmpty()) return
+        val start = items.size
+        items.addAll(fresh)
+        notifyItemRangeInserted(start, fresh.size)
+    }
+
+    fun itemCountNow(): Int = items.size
+
     override fun getItemCount(): Int = items.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -47,7 +60,7 @@ class AnimeCardAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
         val b = holder.binding
-        val ctx = b.root.context
+        val density = b.root.resources.displayMetrics.density
         b.tvTitle.text = item.title
         b.tvBadgeType.text = item.typeLabel()
         b.tvBadgeType.visibility = if (item.typeLabel().isEmpty()) View.GONE else View.VISIBLE
@@ -58,8 +71,19 @@ class AnimeCardAdapter(
             b.tvBadgeEp.visibility = View.GONE
         }
         b.tvBadgeDub.visibility = if (item.dubbed) View.VISIBLE else View.GONE
-        ImageLoader.load(b.imgPoster, item.posterUrl, (170 * ctx.resources.displayMetrics.density).toInt())
+        // Poster frame is 136x190dp: decode exactly for that box, not for a wider guess.
+        ImageLoader.load(
+            b.imgPoster,
+            item.posterUrl,
+            (136 * density).toInt(),
+            (190 * density).toInt(),
+        )
         b.root.setOnClickListener { onClick(item) }
+    }
+
+    override fun onViewRecycled(holder: VH) {
+        ImageLoader.cancel(holder.binding.imgPoster)
+        super.onViewRecycled(holder)
     }
 
     class VH(val binding: ItemAnimeCardBinding) : RecyclerView.ViewHolder(binding.root)

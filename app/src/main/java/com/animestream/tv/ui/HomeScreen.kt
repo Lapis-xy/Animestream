@@ -155,8 +155,14 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             b.tvHeroPlot.text = item.plot
         }
         parseHexColor(item.posterColor)?.let { b.imgHero.setBackgroundColor(it) }
+        val density = activity.resources.displayMetrics.density
         val widthPx = activity.resources.displayMetrics.widthPixels.coerceAtMost(1280)
-        ImageLoader.load(b.imgHero, item.bannerUrl.ifBlank { item.posterUrl }, widthPx)
+        ImageLoader.load(
+            b.imgHero,
+            item.bannerUrl.ifBlank { item.posterUrl },
+            widthPx,
+            (360 * density).toInt(),
+        )
 
         val token = ++trailerToken
         val anilistId = item.anilistId

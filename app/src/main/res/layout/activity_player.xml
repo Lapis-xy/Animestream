@@ -75,6 +75,19 @@
                 android:textColor="#CCFFFFFF"
                 android:textSize="12sp" />
 
+            <TextView
+                android:id="@+id/btnSkipIntro"
+                style="@style/BtnGhost"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:paddingLeft="14dp"
+                android:paddingTop="6dp"
+                android:paddingRight="14dp"
+                android:paddingBottom="6dp"
+                android:text="⏭  Salta sigla +85s"
+                android:textSize="12sp" />
+
             <Space
                 android:layout_width="0dp"
                 android:layout_height="1dp"
@@ -84,10 +97,51 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="OK play/pausa  ·  ◀ ▶ ±10s  ·  Indietro esci"
+                android:text="OK play/pausa · ◀ ▶ ±10s (tieni ▶ +85s) · ▼ salta sigla · Indietro esci"
                 android:textColor="#99FFFFFF"
                 android:textSize="11sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/overlayNext"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="#E60B0F14"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingLeft="36dp"
+        android:paddingTop="24dp"
+        android:paddingRight="36dp"
+        android:paddingBottom="24dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvNextTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/text"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvNextSub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/text_soft"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/tvNextHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <TextView
