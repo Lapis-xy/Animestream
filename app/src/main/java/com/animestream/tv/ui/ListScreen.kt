@@ -37,6 +37,8 @@ class ListScreen(private val activity: MainActivity) : Screen {
 
     override fun onShown() = refresh()
 
+    override fun onResumed() = refresh()
+
     override fun onHidden() = Unit
 
     override fun focusInitial() {

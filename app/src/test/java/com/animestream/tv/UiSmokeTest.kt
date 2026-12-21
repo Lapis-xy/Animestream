@@ -4,6 +4,8 @@ import android.content.Intent
 import android.view.View
 import android.widget.TextView
 import com.animestream.tv.data.AnimeRecord
+import com.animestream.tv.data.ContinueEntry
+import com.animestream.tv.data.WatchStore
 import com.animestream.tv.ui.DetailActivity
 import com.animestream.tv.ui.MainActivity
 import org.junit.Assert.assertEquals
@@ -98,6 +100,42 @@ class UiSmokeTest {
         val singleActivity = Robolectric.buildActivity(DetailActivity::class.java, singleIntent).setup().get()
         assertEquals(View.GONE, singleActivity.findViewById<View>(R.id.chipEditionDub).visibility)
         assertEquals(View.GONE, singleActivity.findViewById<View>(R.id.chipEditionSub).visibility)
+    }
+
+    @Test
+    fun returningToHomeRefreshesContinueWatchingRow() {
+        val app = RuntimeEnvironment.getApplication()
+        WatchStore.init(app)
+        WatchStore.clearAll()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val row = activity.findViewById<View>(R.id.rowContinue)
+        assertEquals(View.GONE, row.visibility)
+
+        // Simulates the player saving progress while Detail/Player is in front.
+        WatchStore.saveProgress(
+            ContinueEntry(
+                animeId = 12,
+                slug = "one-piece",
+                title = "One Piece",
+                posterUrl = "",
+                episodeId = 101,
+                videoId = 1001,
+                episodeNumber = "1",
+                language = "ita",
+                quality = 1080,
+                positionMs = 60_000L,
+                durationMs = 1_400_000L,
+                updatedAt = 1_000L,
+            )
+        )
+        assertEquals(View.GONE, row.visibility)
+
+        // Back from Detail/Player resumes MainActivity: the row must appear without
+        // having to switch tabs or restart the app.
+        controller.pause().resume()
+        assertEquals(View.VISIBLE, row.visibility)
+        WatchStore.clearAll()
     }
 
     @Test

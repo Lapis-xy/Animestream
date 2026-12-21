@@ -13,21 +13,36 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 
 ## Stato
 
-- **Android / TV**: APK pronto in `app/build/outputs/apk/debug/app-debug.apk` (~5,8 MB, firma di debug).
+- **Fire TV / Android TV (v1.1.0)**: APK **release firmato** pronto in
+  [`dist/AnimeStream-1.1.0-firetv.apk`](dist/AnimeStream-1.1.0-firetv.apk) (~5,2 MB, minSdk 22,
+  targetSdk 35). Include nuova icona (adattiva + rotonda), banner 16:9 per il launcher Fire TV,
+  firma release stabile e la correzione dell'aggiornamento della riga "Continua a guardare".
+  Installato e verificato dal vivo su **Fire TV Stick (AFTSS, Fire OS 9, 1080p)**: home con dati
+  live, ricerca, scheda anime, riproduzione 1080p in HW (MediaCodec), salvataggio del punto di
+  ripresa, riga "Continua a guardare" in Home e marcatura "▶" dell'episodio in scheda.
+  Dettagli della chiave di firma in [`signing/README.md`](signing/README.md).
+- **Build locali**: `assembleRelease` → `app/build/outputs/apk/release/app-release.apk` (firmato
+  con la chiave in `signing/`); `assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
+  (anch'esso firmato con la stessa chiave, così il debug si aggiorna in place con la release).
+- **Grafica**: sorgenti in `branding/` (`ic_launcher-512.png`, `ic_launcher-1024.png`,
+  `banner-1280x720.png`, `banner-320x180.png`), rigenerabili con
+  `tools/generate-branding.ps1`.
 - **PC (Windows)**: app Electron in `desktop/` → `desktop/dist/win-unpacked/AnimeStream.exe`
   e zip portabile `desktop/dist/AnimeStream-1.0.0-win-x64.zip` (~151 MB). Dettagli in
   [`desktop/README.md`](desktop/README.md).
-- **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset:
+- **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset upstream
   `AnimeStream-1.0.0-android-debug.apk` e `AnimeStream-1.0.0-win-x64.zip`.
-- **Test Android**: 83 test JVM/Robolectric verdi (`testDebugUnitTest`), lint senza errori (`lintDebug`), build `release` con R8 + resource shrinking (~4,7 MB).
+- **Test Android**: 84 test JVM/Robolectric verdi (`testDebugUnitTest`), build `release` con
+  R8 + resource shrinking (~5,0 MB firmato).
 - **Test desktop**: 10 unitari + 1 live (`npm test`, `npm run test:live`) + 26 controlli E2E
   con playback reale (`npm run test:e2e`), verdi anche sul pacchetto `AnimeStream.exe`.
 - Verificato dal vivo: catalogo → episodi → rendition → redirect firmato → prima richiesta
-  `Range` al CDN.
+  `Range` al CDN; e sul Fire TV reale il flusso completo home → scheda → player → ripresa.
 - **Account**: opzionale e offline-first. L'app funziona senza login; con un backend configurato
   (`-Panimestream.syncBaseUrl=...`) offre login device-code/QR, import/export token e sync di
   cronologia, "Continua a guardare" e indice cache episodi (payload JSON compressi GZIP).
-  La parte desktop non ha ancora sync account.
+  La parte desktop non ha ancora sync account. Vedi
+  [Sincronizzazione tra dispositivi](#sincronizzazione-tra-dispositivi-opzioni-non-ancora-attiva).
 
 ## Cosa fa
 
@@ -52,9 +67,15 @@ Tasti del telecomando:
    App da fonti sconosciute*; su Fire OS 5: *Impostazioni → Sistema → Opzioni sviluppatore*).
 2. Con **Downloader** (o un browser) apri il link dell'APK, oppure via computer:
    ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r dist/AnimeStream-1.1.0-firetv.apk
    ```
-3. L'app compare tra le app e nel launcher TV (intent `LEANBACK_LAUNCHER`, banner 320×180, icona).
+   Se hai installato la vecchia v1.0.0 (firmata con una chiave di debug diversa) disinstallala
+   una volta con `adb uninstall com.animestream.tv` prima di installare questa release; dai
+   prossimi aggiornamenti basta `adb install -r` (stessa firma, i dati restano).
+3. L'app compare tra le app e nel launcher TV (intent `LEANBACK_LAUNCHER`, banner 16:9, icona
+   adattiva/rotonda).
+4. Per aggiornare in futuro serve la stessa chiave in `signing/` (backup di
+   `signing/animestream-release.jks` + `signing/keystore.properties`).
 
 ## Come si compila
 
@@ -64,10 +85,33 @@ il file è in `.gitignore`), Gradle wrapper 8.13 (incluso).
 
 ```powershell
 .\gradlew.bat assembleDebug          # -> app/build/outputs/apk/debug/app-debug.apk
-.\gradlew.bat assembleRelease        # R8 + shrinkResources -> app/build/outputs/apk/release/app-release-unsigned.apk
-.\gradlew.bat testDebugUnitTest      # 83 test (parser, politiche, cache, sync, TLS, UI Robolectric, API live)
+.\gradlew.bat assembleRelease        # R8 + shrinkResources -> app/build/outputs/apk/release/app-release.apk
+.\gradlew.bat testDebugUnitTest      # 84 test (parser, politiche, cache, sync, TLS, UI Robolectric, API live)
 .\gradlew.bat lintDebug              # 0 errori
 ```
+
+Con `signing/keystore.properties` presente, `debug` e `release` vengono firmati con la stessa
+chiave release (vedi [`signing/README.md`](signing/README.md)); senza quel file si ottengono
+debug con chiave standard e release non firmato.
+
+Per rigenerare icona e banner (PowerShell 5.1+ con GDI+):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\generate-branding.ps1
+```
+
+## Icona, banner e firma
+
+- **Icona launcher**: `mipmap-{mdpi..xxxhdpi}/ic_launcher.png` (48–192 px) e `ic_launcher_round.png`,
+  più icona adattiva API 26+ (`mipmap-anydpi-v26/ic_launcher*.xml` con
+  `drawable/ic_launcher_foreground.xml` vettoriale e `ic_launcher_background.xml` a gradiente).
+  Motivo: sfondo blu notte con gradiente, triangolo play blu e barra verde.
+- **Banner Fire TV**: `drawable-nodpi/banner.png` 640×360 (16:9, più nitido del minimo 320×180 su
+  schermi 1080p) con etichetta "FIRE TV", nome e claim "Anime in streaming, nessun file salvato".
+- **Firma**: `app/build.gradle.kts` legge `signing/keystore.properties` (non versionato) e crea
+  `signingConfigs.release` con v1+v2+v3; i file sensibili (`*.jks`, `keystore.properties`,
+  `legacy-backup/`) sono in `.gitignore`. La chiave va conservata: è l'unica cosa che permette
+  di aggiornare l'app già installata sul Fire TV.
 
 ## Architettura
 
@@ -145,6 +189,43 @@ rete/5xx, i mirror `.co`, `.to`, `.it`.
   chiave stabile) e l'app resta 100% offline-first. Senza `SYNC_BASE_URL` il backend non è
   configurato e la sezione account lo dice chiaramente.
 
+### Sincronizzazione tra dispositivi: opzioni (non ancora attiva)
+
+Cosa si sincronizza (senza mai toccare i video: nessun download, nessun file salvato):
+
+- **Già nel payload** (`SyncPayload` in `Sync.kt`, GZIP+JSON, pochi KB): "Continua a guardare"
+  con minutaggio, episodi visti (ID) e indice della cache episodi (anime, totale episodi,
+  poster). Il merge tra dispositivi è già pronto e deterministico (`SyncMergePolicy`), la
+  sincronizzazione è offline-first (`SyncManager`) e login device-code / import-export token
+  sono già nella schermata Impostazioni.
+- **Estendibile** (payload v2): blocchi episodi della cache su disco (solo metadati JSON, max
+  40 serie) e qualità predefinita. Le immagini non vanno sincronizzate: si riscaricano.
+- **Manca solo il backend**: un'implementazione di `CloudSyncBackend` (4 metodi: `requestDeviceCode`,
+  `pollDeviceToken`, `downloadSnapshot`, `uploadSnapshot`) da collegare in `App.kt`.
+
+| Opzione | Come funziona | Pro | Contro |
+|---|---|---|---|
+| **Server HTTP già supportato** | `-Panimestream.syncBaseUrl=https://...`: il server espone `/device/code`, `/device/token`, `/sync` (GET/PUT GZIP). ~100 righe su Cloudflare Worker + KV, Supabase o un VPS. | Zero modifiche all'app; funziona su ogni Fire TV; nessun account Google | Va ospitato (piccolo costo o dominio) |
+| **Google Drive** | Nuovo `GoogleDriveSyncBackend`: OAuth 2.0 device-code per TV (codice da confermare su google.com/device da telefono/PC, come il dialogo "Accedi con codice" già presente) + cartella nascosta `appDataFolder` (scope `drive.appdata`, non compare in "I miei file") con un file `animestream-sync.json.gz`. | Gratis, nessun server da mantenere, dati nel Drive dell'utente, versioni/backup inclusi | Serve un progetto Google Cloud con OAuth client "TV e dispositivi a input limitato"; niente Google Play Services su Fire TV → solo REST via OkHttp + refresh token, niente SDK Google |
+| **WebDAV / Nextcloud** | `WebDavSyncBackend` con URL + password applicativa (o token), un file JSON per utente. | Immediato se c'è già un NAS/Nextcloud; nessun OAuth | Richiede server o account Nextcloud |
+
+Google Drive nel dettaglio, se si sceglie questa strada:
+
+1. Google Cloud → abilita Google Drive API → crea un OAuth client "TVs and Limited Input
+   devices" → scope `https://www.googleapis.com/auth/drive.appdata`.
+2. `requestDeviceCode()` chiama l'endpoint device OAuth di Google; `pollDeviceToken()` fa
+   polling sul token endpoint finché l'utente conferma il codice sul telefono/PC. Access token
+   (1 h) + refresh token in `AuthSession`; refresh automatico su 401. Nessuna dipendenza nuova.
+3. `downloadSnapshot()` cerca il file in `appDataFolder` (`files.list`) e lo scarica
+   (`files.get?alt=media`); `uploadSnapshot()` lo crea/aggiorna (multipart o `files.update` con
+   `If-Match`/ETag e, su 412, ri-scarica + ri-merge + ritenta).
+4. Limite già noto da sistemare: le cancellazioni non hanno tombstone, quindi una voce rimossa
+   può tornare da un altro dispositivo; servono timestamp di cancellazione nel payload.
+
+In sintesi: **Google Drive è fattibile** e si incastra bene nel flusso device-code già
+esistente; se serve qualcosa di operativo subito senza OAuth, la via più corta è un mini server
+compatibile con `HttpCloudSyncBackend` (o WebDAV se c'è già un NAS).
+
 ### "Memoria volatile": cosa significa qui
 
 - ExoPlayer riproduce l'MP4/HLS in streaming con `DefaultLoadControl` adattivo: 15–30 s di
@@ -176,27 +257,29 @@ rete/5xx, i mirror `.co`, `.to`, `.it`.
 - `SyncCodecTest` (5), `SyncMergePolicyTest` (3), `SyncEngineTest` (4),
   `HttpCloudSyncBackendTest` (1), `AuthRepositoryTest` (2), `WatchStoreSyncTest` (6):
   payload GZIP, token, merge deterministico, sync offline-first e modifiche concorrenti.
-- `UiSmokeTest` (3, Robolectric): MainActivity con cambio tab, DetailActivity con
-  intestazione e chip edizione, Impostazioni.
+- `UiSmokeTest` (4, Robolectric): MainActivity con cambio tab, DetailActivity con
+  intestazione e chip edizione, Impostazioni, aggiornamento della riga "Continua a guardare"
+  al ritorno in Home da Detail/Player.
 - `LiveAnimeUnityTest` (1): end-to-end sul portale reale, si salta da solo se manca la rete.
 
 ## Limiti noti / non fatti
 
 - Account/sync: il backend HTTP (`HttpCloudSyncBackend`) è incluso ma va configurato con
   `-Panimestream.syncBaseUrl=https://...` (endpoint `/device/code`, `/device/token`, `/sync`);
-  senza backend l'app funziona in locale e lo indica. La cancellazione locale della cronologia
-  non cancella la copia già sincronizzata nell'account (al prossimo sync tornerebbe).
+  senza backend l'app funziona in locale e lo indica. Google Drive/WebDAV sono solo opzioni
+  descritte sopra, non implementate. La cancellazione locale della cronologia non cancella la
+  copia già sincronizzata nell'account (al prossimo sync tornerebbe).
 - Sync: le cancellazioni non hanno tombstone; il merge è un'unione deterministica (timestamp
   più recente / avanzamento maggiore), quindi "vince" chi ha lo stato più recente.
 - Download completi: `episodes()` scarica tutte le pagine in sequenza con pacing; la UI usa
   `episodePage()` + cache, quindi il problema si presenta solo per chiamate legacy.
 - Stream HLS: viene riconosciuto dall'estensione `.m3u8` dell'URL risolto; il backend AnimeUnity
   attuale restituisce MP4 firmati, quindi il percorso HLS è pronto ma non esercitato dal vivo.
-- Conscrypt aggiunge librerie native (~5 MB nell'APK debug, rimosse/compresse nella release
-  R8 a ~4,7 MB): è il prezzo per un TLS moderno su Fire OS 5 senza Google Play Services.
+- Conscrypt aggiunge librerie native (~5 MB nell'APK debug, ridotte dalla release R8: APK
+  firmato ~5,2 MB): è il prezzo per un TLS moderno su Fire OS 5 senza Google Play Services.
 - Solo AnimeUnity (AnimeSaturn richiederebbe la decodifica base64+XOR del suo player).
-- Nessun test su device fisico in questo ambiente (nessun emulatore/device collegato):
-  APK compilato, lint e test JVM/Robolectric verdi; il primo avvio su Fire TV va provato lì.
+- Verificato su Fire TV Stick reale (AFTSS, Fire OS 9, 1080p) con l'APK release firmato; non
+  testato su Fire OS 5 / Android 5.1 né su emulatori Android TV.
 - `targetSdk 35`: su Android 15 il sistema forza l'edge-to-edge; i layout radice usano
   `fitsSystemWindows` per non finire sotto le barre.
 

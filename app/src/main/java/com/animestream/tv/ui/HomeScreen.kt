@@ -201,6 +201,12 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         b.rowContinue.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** Returning from the player/detail must show fresh "Continua a guardare" progress. */
+    override fun onResumed() {
+        refreshContinue()
+        restartHeroTimer()
+    }
+
     override fun onShown() {
         refreshContinue()
         if (!loadedOnce) {

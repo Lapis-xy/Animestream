@@ -47,6 +47,13 @@ class MainActivity : ComponentActivity() {
         showTab(initial.coerceIn(0, screens.size - 1))
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Coming back from Detail/Player (or any other activity) must refresh the visible
+        // tab: e.g. Home has to show the "Continua a guardare" row just saved by the player.
+        if (currentTab >= 0) screens.getOrNull(currentTab)?.onResumed()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, currentTab.coerceAtLeast(0))

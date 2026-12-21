@@ -1,9 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
 val syncBaseUrl = (project.findProperty("animestream.syncBaseUrl") as String?)?.trim().orEmpty()
+
+// Optional release signing: copy signing/keystore.example.properties to
+// signing/keystore.properties and point storeFile to your keystore (path relative to the
+// repository root). Without that file the release build stays unsigned and debug builds
+// keep using the standard debug key.
+val keystorePropsFile = rootProject.file("signing/keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
+}
+val hasReleaseKey = keystorePropsFile.exists() &&
+    !keystoreProps.getProperty("storeFile", "").isNullOrBlank()
 
 android {
     namespace = "com.animestream.tv"
@@ -13,12 +26,31 @@ android {
         applicationId = "com.animestream.tv"
         minSdk = 22
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         buildConfigField("String", "SYNC_BASE_URL", "\"${syncBaseUrl.replace("\"", "\\\"")}\"")
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Keep the same signature for debug and release when a release key exists, so a
+            // debug build can be updated in place to the release APK without losing data.
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -26,6 +58,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
     }
 

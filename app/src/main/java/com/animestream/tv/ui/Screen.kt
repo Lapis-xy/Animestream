@@ -11,6 +11,9 @@ interface Screen {
     fun onShown()
     fun onHidden()
     fun focusInitial()
+
+    /** Called when the hosting activity resumes while this screen is the visible tab. */
+    fun onResumed() = Unit
 }
 
 /** Opens an anime's detail screen; the record travels as JSON in the Intent. */

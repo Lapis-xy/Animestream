@@ -13,3 +13,12 @@ reference/
 *.log
 desktop/node_modules/
 desktop/dist/
+
+# Segreti di firma (vedi signing/README.md)
+signing/*.jks
+signing/*.keystore
+signing/keystore.properties
+signing/legacy-backup/
+
+# Scratch locale
+.tmp-check/

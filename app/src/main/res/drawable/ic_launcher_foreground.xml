@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground (108dp grid, glyph inside the 66dp safe zone).
+     Same geometry and palette as tools/generate-branding.ps1. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft blue glow behind the play button. -->
+    <path
+        android:fillColor="#2658A6FF"
+        android:pathData="M54,11a34,34 0 1,0 0,68a34,34 0 1,0 0,-68z" />
+
+    <!-- Rounded play triangle (filled + stroked with round join). -->
+    <path
+        android:pathData="M40.2,29.4L72.6,48.2L40.2,67Z"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.4">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="74"
+                android:endY="62"
+                android:startX="38"
+                android:startY="32"
+                android:type="linear">
+                <item
+                    android:color="#FF4C9AFF"
+                    android:offset="0" />
+                <item
+                    android:color="#FFA8D4FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="74"
+                android:endY="62"
+                android:startX="38"
+                android:startY="32"
+                android:type="linear">
+                <item
+                    android:color="#FF4C9AFF"
+                    android:offset="0" />
+                <item
+                    android:color="#FFA8D4FF"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Green progress bar under the play button. -->
+    <path
+        android:pathData="M40.5,75.6L67.5,75.6A3.1,3.1 0 0 1 70.6,78.7A3.1,3.1 0 0 1 67.5,81.8L40.5,81.8A3.1,3.1 0 0 1 37.4,78.7A3.1,3.1 0 0 1 40.5,75.6Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="70.6"
+                android:endY="78.7"
+                android:startX="37.4"
+                android:startY="78.7"
+                android:type="linear">
+                <item
+                    android:color="#FF56D364"
+                    android:offset="0" />
+                <item
+                    android:color="#FF2EA043"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

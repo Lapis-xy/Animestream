@@ -32,8 +32,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 
+// Plain Application instead of the manifest's App: App.onCreate() fires a fire-and-forget
+// requestSync() that would race with the state reset in @Before and leak across tests.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class WatchStoreSyncTest {
 
     @get:Rule
@@ -217,7 +219,7 @@ class WatchStoreSyncTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class AuthRepositoryTest {
 
     private lateinit var app: Application
