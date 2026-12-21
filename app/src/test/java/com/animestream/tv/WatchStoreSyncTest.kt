@@ -1,0 +1,270 @@
+package com.animestream.tv
+
+import android.app.Application
+import com.animestream.tv.data.AuthRepository
+import com.animestream.tv.data.AuthSession
+import com.animestream.tv.data.AuthTokenCodec
+import com.animestream.tv.data.CloudSyncBackend
+import com.animestream.tv.data.ContinueEntry
+import com.animestream.tv.data.DeviceCodeChallenge
+import com.animestream.tv.data.DeviceTokenResult
+import com.animestream.tv.data.EpisodeCache
+import com.animestream.tv.data.EpisodeCacheStore
+import com.animestream.tv.data.EpisodeIndexEntry
+import com.animestream.tv.data.SyncManager
+import com.animestream.tv.data.SyncOutcome
+import com.animestream.tv.data.SyncPayload
+import com.animestream.tv.data.SyncPayloadCodec
+import com.animestream.tv.data.WatchStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WatchStoreSyncTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private lateinit var app: Application
+    private lateinit var backend: InMemoryBackend
+
+    private class InMemoryBackend(var remote: ByteArray? = null) : CloudSyncBackend {
+        var uploads = 0
+        var failDownload = false
+        var onUpload: (() -> Unit)? = null
+
+        override suspend fun requestDeviceCode(): DeviceCodeChallenge = error("non usato")
+        override suspend fun pollDeviceToken(deviceCode: String): DeviceTokenResult = error("non usato")
+
+        override suspend fun downloadSnapshot(token: String): ByteArray? {
+            if (failDownload) throw IOException("offline")
+            return remote
+        }
+
+        override suspend fun uploadSnapshot(token: String, gzipPayload: ByteArray): Boolean {
+            uploads++
+            remote = gzipPayload
+            onUpload?.invoke()
+            return true
+        }
+    }
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        WatchStore.resetForTests()
+        AuthRepository.resetForTests()
+        SyncManager.resetForTests()
+        EpisodeCache.resetForTests()
+        WatchStore.init(app)
+        AuthRepository.init(app)
+        SyncManager.init(app)
+        WatchStore.clearAll()
+        SyncManager.clearDirty()
+        EpisodeCache.initForTests(EpisodeCacheStore(File(temp.root, "episode-cache")))
+        backend = InMemoryBackend()
+        SyncManager.setBackend(backend)
+    }
+
+    private fun entry(episodeId: Long, updatedAt: Long, position: Long = 1_000L) = ContinueEntry(
+        animeId = 12,
+        slug = "one-piece",
+        title = "One Piece",
+        posterUrl = "p",
+        episodeId = episodeId,
+        videoId = episodeId * 10,
+        episodeNumber = episodeId.toString(),
+        language = "ita",
+        quality = 1080,
+        positionMs = position,
+        durationMs = 1_400_000L,
+        updatedAt = updatedAt,
+    )
+
+    @Test
+    fun localChangesRaiseDirtyFlagAndTimestamp() {
+        SyncManager.clearDirty()
+        assertFalse(SyncManager.isDirty())
+        val before = WatchStore.updatedAt()
+        WatchStore.saveProgress(entry(101, updatedAt = 500L))
+        assertTrue(SyncManager.isDirty())
+        assertTrue(WatchStore.updatedAt() >= before)
+        assertEquals(listOf(101L), WatchStore.continueEntries().map { it.episodeId })
+        assertEquals(setOf(101L), WatchStore.continueEpisodeIds())
+
+        WatchStore.markCompleted(101L)
+        assertTrue(WatchStore.isWatched(101L))
+        assertTrue(WatchStore.continueEntries().isEmpty())
+        assertTrue(WatchStore.watchedEpisodeIdSet().contains(101L))
+        assertTrue(WatchStore.watchedIds().contains(101L))
+
+        SyncManager.clearDirty()
+        assertFalse(SyncManager.isDirty())
+        WatchStore.removeContinue(999L) // nothing removed -> nothing changed
+        assertFalse(SyncManager.isDirty())
+    }
+
+    @Test
+    fun applyMergedWritesRemoteStateAndTimestamp() {
+        val merged = SyncPayload(
+            continueEntries = listOf(entry(7, updatedAt = 900L, position = 4_000L)),
+            watchedIds = listOf(5L, 3L, 5L, 0L),
+            episodeIndex = emptyList(),
+            updatedAtMs = 5_000L,
+        )
+        WatchStore.applyMerged(merged)
+        assertEquals(listOf(7L), WatchStore.continueEntries().map { it.episodeId })
+        assertEquals(listOf(3L, 5L), WatchStore.watchedIds())
+        assertEquals(5_000L, WatchStore.updatedAt())
+        assertFalse(SyncManager.isDirty())
+    }
+
+    @Test
+    fun syncMergesLocalAndRemoteClearsDirtyAndSkipsSecondUpload() = runBlocking {
+        val remote = SyncPayload(
+            continueEntries = listOf(entry(101, updatedAt = 800L, position = 9_000L)),
+            watchedIds = listOf(2L, 3L),
+            episodeIndex = listOf(EpisodeIndexEntry(12, "One Piece", "p", 1180, 700L)),
+            updatedAtMs = 800L,
+        )
+        backend.remote = SyncPayloadCodec.encode(remote)
+
+        WatchStore.markCompleted(101L)
+        WatchStore.saveProgress(entry(202, updatedAt = 300L, position = 1_500L))
+        assertTrue(SyncManager.isDirty())
+
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        val outcome = SyncManager.syncNow()
+        assertTrue(outcome is SyncOutcome.Synced)
+        assertTrue((outcome as SyncOutcome.Synced).uploaded)
+        assertFalse(SyncManager.isDirty())
+        assertTrue(SyncManager.lastSyncAt() > 0L)
+        assertEquals(1, backend.uploads)
+
+        // Local state is the deterministic merge: newest continue entry for ep 101, union watched.
+        val localCont = WatchStore.continueEntries()
+        assertEquals(9_000L, localCont.first { it.episodeId == 101L }.positionMs)
+        assertTrue(localCont.any { it.episodeId == 202L })
+        assertEquals(listOf(2L, 3L, 101L), WatchStore.watchedIds())
+
+        // Remote copy is the uploaded merged payload.
+        val uploaded = SyncPayloadCodec.decode(backend.remote!!)!!
+        assertEquals(localCont, uploaded.continueEntries)
+        assertEquals(listOf(2L, 3L, 101L), uploaded.watchedIds)
+        assertEquals(1180, uploaded.episodeIndex.first { it.animeId == 12L }.totalEpisodes)
+        assertEquals("One Piece", uploaded.episodeIndex.first { it.animeId == 12L }.title)
+
+        // Nothing changed since: the second sync is a no-op on the wire.
+        val second = SyncManager.syncNow()
+        assertTrue(second is SyncOutcome.Synced)
+        assertFalse((second as SyncOutcome.Synced).uploaded)
+        assertEquals(1, backend.uploads)
+    }
+
+    @Test
+    fun localChangeDuringSyncIsFoldedAndPushedByTheSecondPass() = runBlocking {
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        var fired = false
+        backend.onUpload = {
+            // Simulates playback saving progress while the upload was in flight.
+            if (!fired) {
+                fired = true
+                WatchStore.saveProgress(entry(404, updatedAt = 50L, position = 7_000L))
+            }
+        }
+        val outcome = SyncManager.syncNow()
+        assertTrue(outcome is SyncOutcome.Synced)
+        assertFalse(SyncManager.isDirty())
+        assertEquals(2, backend.uploads)
+        assertTrue(WatchStore.continueEntries().any { it.episodeId == 404L })
+        val uploaded = SyncPayloadCodec.decode(backend.remote!!)!!
+        assertTrue(uploaded.continueEntries.any { it.episodeId == 404L })
+    }
+
+    @Test
+    fun offlineSyncKeepsLocalStateAndDirtyFlag() = runBlocking {
+        backend.failDownload = true
+        WatchStore.saveProgress(entry(303, updatedAt = 100L))
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        val outcome = SyncManager.syncNow()
+        assertTrue(outcome is SyncOutcome.Failed)
+        assertTrue(SyncManager.isDirty())
+        assertEquals(listOf(303L), WatchStore.continueEntries().map { it.episodeId })
+        assertEquals(0, backend.uploads)
+    }
+
+    @Test
+    fun syncWithoutSessionOrBackendIsReportedAsOffline() = runBlocking {
+        assertTrue(SyncManager.syncNow() is SyncOutcome.NotLoggedIn)
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        SyncManager.setBackend(null)
+        assertTrue(SyncManager.syncNow() is SyncOutcome.NotConfigured)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AuthRepositoryTest {
+
+    private lateinit var app: Application
+
+    @Before
+    fun setUp() {
+        app = RuntimeEnvironment.getApplication()
+        AuthRepository.resetForTests()
+        AuthRepository.init(app)
+        AuthRepository.logout()
+    }
+
+    @Test
+    fun exportedTokenCanBeImportedOnAnotherDevice() {
+        val session = AuthSession("acc-1", "Marco", "bearer-123", 1_700_000_000_000L)
+        AuthRepository.saveSession(session)
+        val token = AuthRepository.exportToken()
+        assertEquals(session, AuthTokenCodec.decode(token!!))
+
+        AuthRepository.logout()
+        assertNull(AuthRepository.session())
+        assertTrue(AuthRepository.importToken(token))
+        assertEquals(session, AuthRepository.session())
+        assertFalse(AuthRepository.importToken("garbage"))
+        assertFalse(AuthRepository.importToken(""))
+    }
+
+    @Test
+    fun deviceLoginStoresTheSessionOnlyWhenAuthorized() = runBlocking {
+        val authorizedSession = AuthSession("acc-2", "TV", "tok-2", 42L)
+        var nextResult: DeviceTokenResult = DeviceTokenResult.Pending
+        val backend = object : CloudSyncBackend {
+            override suspend fun requestDeviceCode() = DeviceCodeChallenge("dev", "USER", "https://x/device", 300, 3)
+            override suspend fun pollDeviceToken(deviceCode: String): DeviceTokenResult = nextResult
+            override suspend fun downloadSnapshot(token: String): ByteArray? = null
+            override suspend fun uploadSnapshot(token: String, gzipPayload: ByteArray): Boolean = true
+        }
+        val challenge = AuthRepository.beginDeviceLogin(backend)
+        assertEquals("USER", challenge.userCode)
+        assertTrue(AuthRepository.pollDeviceLogin(backend, challenge) is DeviceTokenResult.Pending)
+        assertNull(AuthRepository.session())
+
+        nextResult = DeviceTokenResult.Authorized(authorizedSession)
+        assertTrue(AuthRepository.pollDeviceLogin(backend, challenge) is DeviceTokenResult.Authorized)
+        assertEquals(authorizedSession, AuthRepository.session())
+
+        AuthRepository.logout()
+        assertNull(AuthRepository.session())
+    }
+}
