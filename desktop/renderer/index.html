@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src https: data:; media-src https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'" />
+  <title>AnimeStream</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header id="topbar">
+    <div class="logo">AnimeStream</div>
+    <nav id="mainNav">
+      <button class="nav focusable selected" data-tab="home">Home</button>
+      <button class="nav focusable" data-tab="search">Cerca</button>
+      <button class="nav focusable" data-tab="list">La mia lista</button>
+      <button class="nav focusable" data-tab="settings">Impostazioni</button>
+    </nav>
+    <div class="top-note mono">animeunity · streaming</div>
+  </header>
+
+  <main id="content">
+    <section id="view-home" class="view"></section>
+    <section id="view-search" class="view hidden"></section>
+    <section id="view-list" class="view hidden"></section>
+    <section id="view-settings" class="view hidden"></section>
+    <section id="view-detail" class="view hidden"></section>
+  </main>
+
+  <div id="player" class="hidden">
+    <video id="video" playsinline preload="auto"></video>
+    <div id="playerPulse" class="hidden"></div>
+    <div id="playerOverlay">
+      <div class="p-title" id="pTitle"></div>
+      <div class="p-sub mono" id="pSub"></div>
+      <div class="p-bar"><div class="p-bar-fill" id="pBarFill"></div></div>
+      <div class="p-row">
+        <span id="pTime" class="mono">0:00 / 0:00</span>
+        <span class="p-hint mono">Spazio play/pausa · ← → ±10s · ↑ ↓ volume · M muto · F schermo intero · Esc esci</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="dialog" class="hidden">
+    <div class="dialog-panel" role="dialog" aria-modal="true">
+      <div id="dialogTitle" class="dialog-title"></div>
+      <div id="dialogBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

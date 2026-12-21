@@ -1,0 +1,44 @@
+{
+  "name": "animestream-desktop",
+  "productName": "AnimeStream",
+  "version": "1.0.0",
+  "description": "AnimeStream per PC: client desktop per AnimeUnity (streaming senza download, buffer solo in RAM)",
+  "main": "src/main.js",
+  "author": "Marcu08",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test src/api.test.js src/store.test.js",
+    "test:live": "node --test src/live.test.js",
+    "test:e2e": "node scripts/e2e.mjs",
+    "dist:dir": "electron-builder --win dir",
+    "dist:zip": "node scripts/zip-dist.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.animestream.desktop",
+    "productName": "AnimeStream",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/main.js",
+      "src/preload.js",
+      "src/api.js",
+      "src/store.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.ico"
+    }
+  }
+}

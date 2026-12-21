@@ -11,3 +11,5 @@ local.properties
 reference/
 .kotlin/
 *.log
+desktop/node_modules/
+desktop/dist/

@@ -13,10 +13,19 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 
 ## Stato
 
-- **APK pronto**: `app/build/outputs/apk/debug/app-debug.apk` (~5,8 MB, firmato con la chiave di debug).
-- **Test**: 23 test JVM verdi (`testDebugUnitTest`), lint senza errori (`lintDebug`).
-- Verificato dal vivo (test automatico `LiveAnimeUnityTest`): catalogo → episodi → rendition →
-  redirect firmato → prima richiesta `Range` al CDN.
+- **Android / TV**: APK pronto in `app/build/outputs/apk/debug/app-debug.apk` (~5,8 MB, firma di debug).
+- **PC (Windows)**: app Electron in `desktop/` → `desktop/dist/win-unpacked/AnimeStream.exe`
+  e zip portabile `desktop/dist/AnimeStream-1.0.0-win-x64.zip` (~151 MB). Dettagli in
+  [`desktop/README.md`](desktop/README.md).
+- **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset:
+  `AnimeStream-1.0.0-android-debug.apk` e `AnimeStream-1.0.0-win-x64.zip`.
+- **Test Android**: 23 test JVM verdi (`testDebugUnitTest`), lint senza errori (`lintDebug`).
+- **Test desktop**: 10 unitari + 1 live (`npm test`, `npm run test:live`) + 26 controlli E2E
+  con playback reale (`npm run test:e2e`), verdi anche sul pacchetto `AnimeStream.exe`.
+- Verificato dal vivo: catalogo → episodi → rendition → redirect firmato → prima richiesta
+  `Range` al CDN.
+- **Account**: nessuno. Né su Android né su PC esiste login o sincronizzazione: lo stato
+  ("Continua a guardare", episodi visti, qualità) è solo locale al dispositivo.
 
 ## Cosa fa
 
@@ -140,6 +149,29 @@ rete/5xx, i mirror `.co`, `.to`, `.it`.
 - `targetSdk 35`: su Android 15 il sistema forza l'edge-to-edge; i layout radice usano
   `fitsSystemWindows` per non finire sotto le barre.
 
+## Versione PC (Windows)
+
+In `desktop/` c'è l'app **Electron** con la stessa UX (Home con hero, Cerca, scheda anime con
+edizioni DUB/SUB e dialog qualità, player, "La mia lista", Impostazioni) ma per tastiera e mouse:
+
+- il player è `<video>` Chromium sullo stesso MP4 firmato: **niente file salvati**, sessione
+  non persistente (cache solo in RAM), watchdog a 12 s che rinnova l'URL se il CDN si blocca;
+- tutto il traffico API passa dal processo principale (`desktop/src/api.js`, stesse regole:
+  pacing 1,05 s, retry 429, failover domini, verifica video id);
+- unico stato su disco: `%APPDATA%\AnimeStream\animestream-state.json` (ripresa, visti, qualità);
+- trailer: si apre nel browser predefinito.
+
+```powershell
+cd desktop
+npm install
+npm start              # dal sorgente
+npm run dist:zip       # ricrea il pacchetto portabile
+```
+
+Comandi: frecce + Invio (focus spaziale), Esc/Backspace indietro; nel player Spazio play/pausa,
+← → ±10 s, ↑ ↓ volume, M muto, F schermo intero, Esc esci; nella lista Canc rimuove la voce.
+Dettagli e mappa dei file in [`desktop/README.md`](desktop/README.md).
+
 ## Licenze e riferimento
 
 - `reference/animetv-site/` — sito AnimeTV (GPL-3.0): da lì vengono palette (`Design.md`),
@@ -150,6 +182,7 @@ rete/5xx, i mirror `.co`, `.to`, `.it`.
 - `reference/animeunity-downloader/` — downloader desktop di piciolo (senza licenza): usato
   solo come documentazione del flusso AnimeUnity. L'implementazione Kotlin è nuova.
 - `reference/` è in `.gitignore`: non fa parte del progetto Android.
+- `desktop/` usa Electron (MIT) e electron-builder (MIT); nessuna dipendenza runtime oltre a Electron.
 
 Avvertenza: AnimeUnity distribuisce contenuti senza autorizzazione. L'app non ospita né
 salva video; usala solo per contenuti che hai il diritto di guardare e rispettando le leggi
