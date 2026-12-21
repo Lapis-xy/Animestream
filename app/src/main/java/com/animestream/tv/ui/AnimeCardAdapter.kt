@@ -1,0 +1,66 @@
+package com.animestream.tv.ui
+
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import androidx.recyclerview.widget.RecyclerView
+import com.animestream.tv.data.AnimeRecord
+import com.animestream.tv.databinding.ItemAnimeCardBinding
+import com.animestream.tv.util.ImageLoader
+import com.animestream.tv.util.tvFocus
+
+/**
+ * Poster card for the horizontal rows (isGrid = false) and for the search grid
+ * (isGrid = true, where the card fills its column and centres its contents).
+ */
+class AnimeCardAdapter(
+    private val isGrid: Boolean = false,
+    private val onClick: (AnimeRecord) -> Unit,
+) : RecyclerView.Adapter<AnimeCardAdapter.VH>() {
+
+    private val items = ArrayList<AnimeRecord>()
+
+    fun submit(list: List<AnimeRecord>) {
+        items.clear()
+        items.addAll(list)
+        notifyDataSetChanged()
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val b = ItemAnimeCardBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        if (isGrid) {
+            b.root.layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            (b.posterFrame.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+            (b.tvTitle.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.CENTER_HORIZONTAL
+        }
+        b.root.tvFocus(if (isGrid) 1.04f else 1.08f)
+        return VH(b)
+    }
+
+    override fun onBindViewHolder(holder: VH, position: Int) {
+        val item = items[position]
+        val b = holder.binding
+        val ctx = b.root.context
+        b.tvTitle.text = item.title
+        b.tvBadgeType.text = item.typeLabel()
+        b.tvBadgeType.visibility = if (item.typeLabel().isEmpty()) View.GONE else View.VISIBLE
+        if (item.episodeCount > 0) {
+            b.tvBadgeEp.text = "${item.episodeCount} ep"
+            b.tvBadgeEp.visibility = View.VISIBLE
+        } else {
+            b.tvBadgeEp.visibility = View.GONE
+        }
+        b.tvBadgeDub.visibility = if (item.dubbed) View.VISIBLE else View.GONE
+        ImageLoader.load(b.imgPoster, item.posterUrl, (170 * ctx.resources.displayMetrics.density).toInt())
+        b.root.setOnClickListener { onClick(item) }
+    }
+
+    class VH(val binding: ItemAnimeCardBinding) : RecyclerView.ViewHolder(binding.root)
+}

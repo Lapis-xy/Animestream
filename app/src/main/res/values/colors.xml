@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- GitHub-dark palette taken from the AnimeTV site design spec, adapted for TV. -->
+    <color name="bg_0">#0B0F14</color>
+    <color name="bg_1">#0D1117</color>
+    <color name="surface">#161B22</color>
+    <color name="surface_high">#21262D</color>
+    <color name="border">#30363D</color>
+    <color name="text">#E6EDF3</color>
+    <color name="text_soft">#C9D1D9</color>
+    <color name="muted">#8B949E</color>
+    <color name="primary">#58A6FF</color>
+    <color name="green">#238636</color>
+    <color name="green_focus">#2EA043</color>
+    <color name="green_stroke">#56D364</color>
+    <color name="dub">#8957E5</color>
+    <color name="sub">#2F81F7</color>
+    <color name="danger">#F85149</color>
+    <color name="scrim">#0B0F14</color>
+</resources>
