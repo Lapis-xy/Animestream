@@ -9,47 +9,112 @@
 </head>
 <body>
   <header id="topbar">
-    <div class="logo">AnimeStream</div>
+    <div id="brand">AnimeStream</div>
     <nav id="mainNav">
+      <button class="nav focusable" data-tab="search">⌕&nbsp;&nbsp;Cerca</button>
       <button class="nav focusable selected" data-tab="home">Home</button>
-      <button class="nav focusable" data-tab="search">Cerca</button>
       <button class="nav focusable" data-tab="list">La mia lista</button>
-      <button class="nav focusable" data-tab="settings">Impostazioni</button>
     </nav>
-    <div class="top-note mono">animeunity · streaming</div>
+    <div class="top-spacer"></div>
+    <button id="accountChip" class="account-chip focusable" type="button">
+      <span class="avatar-frame">
+        <img id="accountAvatarImg" class="hidden" alt="" />
+        <span id="accountAvatarInitial" class="avatar-initial">+</span>
+      </span>
+      <span id="accountName" class="account-name">Accedi</span>
+    </button>
+    <button id="navSettings" class="nav gear focusable" data-tab="settings" type="button" aria-label="Impostazioni">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <path fill="currentColor" d="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z" />
+      </svg>
+    </button>
+    <div id="clock" class="clock">--:--</div>
   </header>
 
   <main id="content">
     <section id="view-home" class="view"></section>
-    <section id="view-search" class="view hidden"></section>
-    <section id="view-list" class="view hidden"></section>
-    <section id="view-settings" class="view hidden"></section>
+    <section id="view-search" class="view tabbed hidden"></section>
+    <section id="view-list" class="view tabbed hidden"></section>
+    <section id="view-settings" class="view tabbed hidden"></section>
     <section id="view-detail" class="view hidden"></section>
   </main>
 
-  <div id="player" class="hidden">
+  <div id="player" class="hidden" tabindex="-1">
     <video id="video" playsinline preload="auto"></video>
-    <div id="playerPulse" class="hidden"></div>
-    <div id="playerOverlay">
-      <div class="p-title" id="pTitle"></div>
-      <div class="p-sub mono" id="pSub"></div>
-      <div class="p-bar"><div class="p-bar-fill" id="pBarFill"></div></div>
-      <div class="p-row">
-        <span id="pTime" class="mono">0:00 / 0:00</span>
-        <span class="p-hint mono">Spazio play/pausa · ← → ±10s · ↑ ↓ volume · M muto · F schermo intero · Esc esci</span>
+
+    <div id="overlayTop" class="player-top">
+      <button id="btnPlayerBack" class="player-back focusable" type="button" aria-label="Torna indietro"><span aria-hidden="true">‹</span> Indietro</button>
+      <div class="p-top-row">
+        <div class="p-titles">
+          <div id="pTitle" class="p-title"></div>
+          <div id="pSub" class="p-sub"></div>
+        </div>
+        <div id="pQualityBadge" class="p-quality-badge"></div>
       </div>
+    </div>
+
+    <div id="overlayBottom" class="player-bottom">
+      <div id="seekRow" class="seek-row focusable" tabindex="0">
+        <span id="pElapsed" class="p-time p-elapsed">0:00</span>
+        <div id="seekBar" class="seek-bar">
+          <div id="seekBuffered" class="seek-buffered"></div>
+          <div id="pBarFill" class="seek-fill"></div>
+          <div id="seekThumb" class="seek-thumb"></div>
+        </div>
+        <span id="pDuration" class="p-time p-duration">0:00</span>
+      </div>
+      <div class="transport-row">
+        <button id="btnSkipIntro" class="p-pill focusable" type="button">Salta sigla +85s</button>
+        <div class="transport-spacer"></div>
+        <button id="btnRewind" class="p-pill focusable" type="button">« -10s</button>
+        <button id="btnPlayPause" class="p-play focusable" type="button" aria-label="Play/Pausa">
+          <svg id="iconPlay" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M8,5v14l11,-7z" /></svg>
+          <svg id="iconPause" class="hidden" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M6,19h4V5H6v14zM14,5v14h4V5h-4z" /></svg>
+        </button>
+        <button id="btnForward" class="p-pill focusable" type="button">+10s »</button>
+        <button id="btnNextEpisode" class="p-pill p-icon-pill focusable" type="button" aria-label="Episodio successivo">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" /></svg>
+        </button>
+        <div class="transport-spacer"></div>
+        <button id="btnQuality" class="p-pill focusable" type="button" aria-label="Qualità">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path fill="currentColor" d="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z" />
+          </svg>
+          <span id="pQualityLabel">Auto</span>
+        </button>
+        <button id="btnFullscreen" class="p-pill p-icon-pill focusable" type="button" aria-label="Schermo intero" title="Schermo intero" aria-pressed="false">
+          <svg id="iconFullscreenEnter" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path fill="currentColor" d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 4v-4h2v6h-6v-2h4z"/>
+          </svg>
+          <svg id="iconFullscreenExit" class="hidden" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path fill="currentColor" d="M4 10V4h6v2H6v4H4zm10-6h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 4v-4h2v6h-6v-2h4z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <button id="btnFloatingSkip" class="floating-skip hidden focusable" type="button"></button>
+    <div id="playerPulse" class="player-pulse hidden"></div>
+    <div id="overlayNext" class="overlay-next hidden">
+      <div id="nextTitle" class="next-title"></div>
+      <div id="nextSub" class="next-sub"></div>
+      <div id="nextHint" class="next-hint"></div>
     </div>
   </div>
 
   <div id="dialog" class="hidden">
-    <div class="dialog-panel" role="dialog" aria-modal="true">
-      <div id="dialogTitle" class="dialog-title"></div>
-      <div id="dialogBody"></div>
-    </div>
+    <div id="dialogPanel" class="dialog-panel" role="dialog" aria-modal="true"></div>
   </div>
 
   <div id="toast" class="hidden"></div>
 
-  <script src="app.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/home.js"></script>
+  <script src="js/search.js"></script>
+  <script src="js/list.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/detail.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

@@ -364,13 +364,19 @@ async function archive({ query = null, sortBy = null, language = null, status = 
   return parseArchive(await apiGet('/api/archive', params));
 }
 
+async function episodePage(animeId, start = 1) {
+  const id = Number(animeId) || 0;
+  const from = Math.max(Number(start) || 1, 1);
+  return parseEpisodes(await apiGet(`/api/anime/${id}/episodes`, { start: String(from) }));
+}
+
 async function episodes(animeId, knownCount = 0) {
   const all = new Map();
   let start = 1;
   let tabSize = 120;
   let total = null;
   for (let i = 0; i < 200; i++) {
-    const page = parseEpisodes(await apiGet(`/api/anime/${animeId}/episodes`, { start: String(start) }));
+    const page = await episodePage(animeId, start);
     if (page.tabSize > 0) tabSize = page.tabSize;
     if (total === null) total = page.total > 0 ? page.total : knownCount;
     for (const ep of page.episodes) if (!all.has(ep.id)) all.set(ep.id, ep);
@@ -441,6 +447,7 @@ module.exports = {
   REFRESH_MARGIN_SEC,
   baseUrl,
   archive,
+  episodePage,
   episodes,
   renditions,
   resolve,

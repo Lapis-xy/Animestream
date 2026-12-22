@@ -13,6 +13,7 @@ reference/
 *.log
 desktop/node_modules/
 desktop/dist/
+desktop/dist-*/
 
 # Segreti di firma (vedi signing/README.md)
 signing/*.jks

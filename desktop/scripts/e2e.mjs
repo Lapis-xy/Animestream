@@ -87,6 +87,23 @@ async function typeText(text) {
   await send('Input.insertText', { text });
   await sleep(120);
 }
+async function clickSelector(selector) {
+  const rect = JSON.parse(await evaluate(`(function(){var r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()`));
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x, y: rect.y });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  await sleep(180);
+}
+async function dragSelector(selector, fromRatio, toRatio) {
+  const rect = JSON.parse(await evaluate(`(function(){var r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return JSON.stringify({left:r.left,width:r.width,y:r.top+r.height/2})})()`));
+  const startX = rect.left + rect.width * fromRatio;
+  const endX = rect.left + rect.width * toRatio;
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: startX, y: rect.y });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: startX, y: rect.y, button: 'left', buttons: 1, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: endX, y: rect.y, button: 'left', buttons: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: endX, y: rect.y, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(250);
+}
 async function shot(name) {
   const res = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shotsDir, name), Buffer.from(res.data, 'base64'));
@@ -123,6 +140,19 @@ try {
   check('hero shows a title and metadata', await evaluate(`document.querySelector('#heroTitle').textContent.length > 1 && document.querySelector('#heroMeta').textContent.includes('·')`), await evaluate(`document.querySelector('#heroTitle').textContent + ' | ' + document.querySelector('#heroMeta').textContent`));
   check('initial focus on "Guarda ora"', (await evaluate(`document.activeElement && document.activeElement.id`)) === 'heroWatch');
   await shot('e2e-01-home.png');
+  const firstRow = '#homeRows .row';
+  const rowRightArrow = '#homeRows .row-arrow[data-direction="1"]';
+  await evaluate(`document.querySelector(${JSON.stringify(firstRow)}).scrollLeft = 0`);
+  await evaluate(`document.querySelector(${JSON.stringify(rowRightArrow)}).click()`);
+  const rowScrolledByArrow = await waitFor(`document.querySelector(${JSON.stringify(firstRow)}).scrollLeft > 0`, 3000, 'home row arrow');
+  check('Home anime rows move with the side arrows', rowScrolledByArrow);
+  await evaluate(`document.querySelector(${JSON.stringify(firstRow)}).scrollLeft = 0; document.querySelector('#homeScroll').scrollTop = 0`);
+  const rowRect = JSON.parse(await evaluate(`(function(){var r=document.querySelector(${JSON.stringify(firstRow)}).getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()`));
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: rowRect.x, y: rowRect.y, deltaY: 460, deltaX: 0 });
+  await sleep(300);
+  const pageScrolledFromRow = await evaluate(`document.querySelector('#homeScroll').scrollTop > 0 && document.querySelector(${JSON.stringify(firstRow)}).scrollLeft === 0`);
+  check('Mouse wheel over an anime row scrolls the Home page vertically', pageScrolledFromRow);
+  await evaluate(`document.querySelector('#homeScroll').scrollTop = 0`);
 
   // 2. SEARCH via keyboard
   await evaluate(`document.querySelector('.nav[data-tab="search"]').click()`);
@@ -146,17 +176,16 @@ try {
   const detailReady = await waitFor(`!document.querySelector('#view-detail').classList.contains('hidden') && document.querySelectorAll('#epGrid .ep').length > 0`, 25000, 'detail episodes');
   const detailTitle = await evaluate(`document.querySelector('#detailTitle').textContent`);
   check('detail opens with episodes', detailReady && /jujutsu/i.test(detailTitle), `${detailTitle} · eps=${await evaluate(`document.querySelectorAll('#epGrid .ep').length`)}`);
-  check('edition chips shown for a DUB+SUB anime', await evaluate(`!document.querySelector('#chipDub').classList.contains('hidden') && !document.querySelector('#chipSub').classList.contains('hidden') && document.querySelector('#chipDub').classList.contains('selected')`));
-  const trailerShown = await waitFor(`!document.querySelector('#detailTrailer').classList.contains('hidden')`, 8000, 'trailer button');
-  check('trailer button appears from AniList', trailerShown);
+  check('detail has a visible back button', await evaluate(`!!document.querySelector('#detailBack') && document.querySelector('#detailBack').textContent.includes('Indietro')`));
+  check('edition chips shown for a DUB+SUB anime', await evaluate(`!document.querySelector('#detailChipDub').classList.contains('hidden') && !document.querySelector('#detailChipSub').classList.contains('hidden') && document.querySelector('#detailChipDub').classList.contains('selected') && document.querySelector('#detailChipDub').getAttribute('aria-pressed') === 'true'`));
   await shot('e2e-03-detail.png');
 
-  await evaluate(`document.querySelector('#chipSub').click()`);
+  await clickSelector('#detailChipSub');
   await sleep(200);
-  check('SUB edition shows JPN tracks', await evaluate(`document.querySelector('#epGrid .ep') && document.querySelector('#epGrid .ep').textContent.includes('JPN')`), await evaluate(`document.querySelector('#epGrid .ep') ? document.querySelector('#epGrid .ep').textContent : ''`));
-  await evaluate(`document.querySelector('#chipDub').click()`);
+  check('SUB edition visibly selects and shows JPN tracks', await evaluate(`document.querySelector('#detailChipSub').getAttribute('aria-pressed') === 'true' && document.querySelector('#epGrid .ep') && document.querySelector('#epGrid .ep').textContent.includes('JPN')`), await evaluate(`document.querySelector('#epGrid .ep') ? document.querySelector('#epGrid .ep').textContent : ''`));
+  await clickSelector('#detailChipDub');
   await sleep(200);
-  check('DUB edition shows ITA tracks', await evaluate(`document.querySelector('#epGrid .ep') && document.querySelector('#epGrid .ep').textContent.includes('ITA')`), await evaluate(`document.querySelector('#epGrid .ep') ? document.querySelector('#epGrid .ep').textContent : ''`));
+  check('DUB edition visibly selects and shows ITA tracks', await evaluate(`document.querySelector('#detailChipDub').getAttribute('aria-pressed') === 'true' && document.querySelector('#epGrid .ep') && document.querySelector('#epGrid .ep').textContent.includes('ITA')`), await evaluate(`document.querySelector('#epGrid .ep') ? document.querySelector('#epGrid .ep').textContent : ''`));
 
   // 4. QUALITY DIALOG + PLAY
   await evaluate(`document.querySelector('#detailWatch').focus()`);
@@ -169,6 +198,29 @@ try {
   await key('Enter');
   const playerReady = await waitFor(`!document.querySelector('#player').classList.contains('hidden') && (function(){ var v = document.querySelector('#video'); return v.readyState >= 2 && v.videoWidth > 0; })()`, 30000, 'player ready');
   check('player starts and video has dimensions', playerReady);
+  check('player shows a fullscreen button beside quality', await evaluate(`!!document.querySelector('#btnFullscreen') && document.querySelector('#btnFullscreen').getAttribute('aria-label') === 'Schermo intero'`));
+  await clickSelector('#btnFullscreen');
+  const fullscreenEntered = await waitFor(`document.fullscreenElement === document.querySelector('#player') && document.querySelector('#btnFullscreen').getAttribute('aria-pressed') === 'true'`, 5000, 'enter fullscreen');
+  check('fullscreen button enters fullscreen', fullscreenEntered);
+  if (fullscreenEntered) {
+    await clickSelector('#btnFullscreen');
+    const fullscreenExited = await waitFor(`!document.fullscreenElement && document.querySelector('#btnFullscreen').getAttribute('aria-pressed') === 'false'`, 5000, 'exit fullscreen');
+    check('fullscreen button exits fullscreen', fullscreenExited);
+  }
+  await clickSelector('#btnFullscreen');
+  const fullscreenReadyToLeave = await waitFor(`document.fullscreenElement === document.querySelector('#player')`, 5000, 'fullscreen before leaving player');
+  check('player can be left while fullscreen', fullscreenReadyToLeave);
+  const durationBeforeDrag = await evaluate(`document.querySelector('#video').duration`);
+  await dragSelector('#seekBar', 0.1, 0.22);
+  const draggedTo = await evaluate(`document.querySelector('#video').currentTime`);
+  check('player seek bar follows mouse drag', draggedTo > durationBeforeDrag * 0.19 && draggedTo < durationBeforeDrag * 0.25, `duration=${durationBeforeDrag.toFixed(1)} draggedTo=${draggedTo.toFixed(1)}`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 380 });
+  check('player cursor appears while moving over the video', await evaluate(`document.querySelector('#player').classList.contains('ui-visible')`));
+  await sleep(700);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 740, y: 400 });
+  check('cursor stays visible during movement', await evaluate(`document.querySelector('#player').classList.contains('ui-visible')`));
+  await sleep(1700);
+  check('cursor hides after remaining still', !(await evaluate(`document.querySelector('#player').classList.contains('ui-visible')`)));
   await sleep(4000);
   const playState = await evaluate(`(function(){ var v = document.querySelector('#video'); return { t: v.currentTime, paused: v.paused, dur: v.duration, w: v.videoWidth, h: v.videoHeight, err: v.error ? v.error.code : null }; })()`);
   check('video is actually playing (time advances, no error)', playState && !playState.paused && playState.t > 1 && playState.err === null, JSON.stringify(playState));
@@ -187,17 +239,29 @@ try {
   await sleep(2500);
   const savedPos = await evaluate(`document.querySelector('#video').currentTime`);
 
-  // 6. ESC -> detail marked in progress
-  await key('Escape');
-  await waitFor(`document.querySelector('#player').classList.contains('hidden') && !document.querySelector('#view-detail').classList.contains('hidden')`, 8000, 'back to detail');
+  // 6. Player back button -> detail marked in progress
+  await clickSelector('#btnPlayerBack');
+  const playerClosed = await waitFor(`document.querySelector('#player').classList.contains('hidden') && !document.querySelector('#view-detail').classList.contains('hidden') && !document.fullscreenElement`, 8000, 'back to detail');
+  check('leaving fullscreen player restores the detail page', playerClosed);
   await sleep(600);
   const marks = await evaluate(`Array.from(document.querySelectorAll('#epGrid .ep')).slice(0,2).map(e => e.textContent)`);
   check('detail marks episode as in progress', marks.some((m) => m.includes('▶')), JSON.stringify(marks));
   await shot('e2e-06-detail-after.png');
+  await evaluate(`document.querySelector('#detailBack').click()`);
+  const detailClosed = await waitFor(`document.querySelector('#view-detail').classList.contains('hidden') && !document.querySelector('#view-search').classList.contains('hidden')`, 5000, 'detail back button');
+  check('detail back button returns to the previous tab', detailClosed);
 
   // 7. HOME continue row
   await evaluate(`document.querySelector('.nav[data-tab="home"]').click()`);
   await sleep(1200);
+  const homeBeforeWheel = await evaluate(`document.querySelector('#homeScroll').scrollTop`);
+  const homeHasVerticalOverflow = await evaluate(`document.querySelector('#homeScroll').scrollHeight > document.querySelector('#homeScroll').clientHeight`);
+  if (homeHasVerticalOverflow) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 1000, y: 350, deltaY: 520, deltaX: 0 });
+    await sleep(300);
+  }
+  const homeAfterWheel = await evaluate(`document.querySelector('#homeScroll').scrollTop`);
+  check('mouse wheel scrolls the home after leaving the player', !homeHasVerticalOverflow || homeAfterWheel > homeBeforeWheel, `before=${homeBeforeWheel} after=${homeAfterWheel}`);
   const contObj = JSON.parse(await evaluate(`JSON.stringify({ count: document.querySelectorAll('#continueTrack .cont-card').length, text: document.querySelector('#continueTrack .cont-card') ? document.querySelector('#continueTrack .cont-card').textContent.replace(/\\s+/g, ' ').trim().slice(0, 80) : '' })`));
   check('home "Continua a guardare" has the entry', contObj.count === 1 && /jujutsu/i.test(contObj.text), contObj.text);
   await shot('e2e-07-home-continue.png');
@@ -222,11 +286,16 @@ try {
   await evaluate(`document.querySelector('.nav[data-tab="settings"]').click()`);
   await sleep(700);
   const info = await evaluate(`document.querySelector('#infoText').textContent`);
-  check('settings shows info and version', /Versione 1\.0\.0/.test(info) && /AnimeUnity/.test(info), info.split('\n')[0]);
+  check('settings shows info and version', /Versione 1\.9\.0/.test(info) && /AnimeUnity/.test(info), info.split('\n')[0]);
   await evaluate(`document.querySelector('.nav[data-tab="list"]').click()`);
   await sleep(700);
   await evaluate(`document.querySelector('#listGrid .cont-card').focus()`);
   await key('Delete');
+  const removeDialog = await waitFor(`!document.querySelector('#dialog').classList.contains('hidden') && Array.from(document.querySelectorAll('.dialog-item')).some(b => b.textContent.includes('Rimuovi da'))`, 5000, 'continue remove dialog');
+  check('Delete opens the continue management menu', removeDialog);
+  if (removeDialog) {
+    await evaluate(`Array.from(document.querySelectorAll('.dialog-item')).find(b => b.textContent.includes('Rimuovi da')).click()`);
+  }
   await sleep(800);
   check('Delete removes the continue entry', (await evaluate(`document.querySelectorAll('#listGrid .cont-card').length`)) === 0);
   await shot('e2e-09-empty-list.png');

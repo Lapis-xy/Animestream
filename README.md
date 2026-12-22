@@ -33,22 +33,22 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 - **Grafica**: sorgenti in `branding/` (`ic_launcher-512.png`, `ic_launcher-1024.png`,
   `banner-1280x720.png`, `banner-320x180.png`), rigenerabili con
   `tools/generate-branding.ps1`.
-- **PC (Windows)**: app Electron in `desktop/` → `desktop/dist/win-unpacked/AnimeStream.exe`
-  e zip portabile `desktop/dist/AnimeStream-1.0.0-win-x64.zip` (~151 MB). Dettagli in
-  [`desktop/README.md`](desktop/README.md).
+- **PC (Windows)**: app Electron 1.9.0 in `desktop/` → build locale
+  `desktop/dist/win-unpacked/AnimeStream.exe` e ZIP portabile
+  `desktop/dist/AnimeStream-1.9.0-win-x64.zip`. Gli eseguibili non sono versionati per le
+  dimensioni; vedi [`desktop/README.md`](desktop/README.md).
 - **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset
   `AnimeStream-1.2.0-firetv.apk` e `AnimeStream-1.2.0-firetv.apk.sha256`.
 - **Test Android**: 84 test JVM/Robolectric verdi (`testDebugUnitTest`), build `release` con
   R8 + resource shrinking (~5,0 MB firmato).
-- **Test desktop**: 10 unitari + 1 live (`npm test`, `npm run test:live`) + 26 controlli E2E
-  con playback reale (`npm run test:e2e`), verdi anche sul pacchetto `AnimeStream.exe`.
+- **Test desktop**: 16 unitari (`npm test`) e 40 controlli E2E con playback reale
+  (`npm run test:e2e`); il test live API si esegue separatamente (`npm run test:live`).
 - Verificato dal vivo: catalogo → episodi → rendition → redirect firmato → prima richiesta
   `Range` al CDN; e sul Fire TV reale il flusso completo home → scheda → player → ripresa.
-- **Account**: opzionale e offline-first. L'app funziona senza login; con un backend configurato
-  (`-Panimestream.syncBaseUrl=...`) offre login device-code/QR, import/export token e sync di
-  cronologia, "Continua a guardare" e indice cache episodi (payload JSON compressi GZIP).
-  La parte desktop non ha ancora sync account. Vedi
-  [Sincronizzazione tra dispositivi](#sincronizzazione-tra-dispositivi-opzioni-non-ancora-attiva).
+- **Account**: opzionale e offline-first. Android e desktop supportano login tramite codice e
+  sincronizzazione Google Drive di cronologia, lista, nickname e indice della cache episodi
+  (payload JSON compressi GZIP). I video non vengono sincronizzati. Vedi
+  [Sincronizzazione tra dispositivi](#sincronizzazione-tra-dispositivi).
 
 ## Cosa fa
 
@@ -139,7 +139,8 @@ app/src/main/java/com/animestream/tv/
 │   ├── Sync.kt                SyncPayload GZIP+JSON, AuthTokenCodec, SyncMergePolicy, SyncEngine, CloudSyncBackend
 │   ├── AuthRepository.kt      sessione account persistente, import/export token, device-code login
 │   ├── SyncManager.kt         orchestrazione offline-first su scope applicativo (nessun Context/Activity trattenuto)
-│   ├── HttpCloudSyncBackend.kt implementazione HTTP opzionale (SYNC_BASE_URL)
+│   ├── GoogleDriveSyncBackend.kt sync Drive con device-code OAuth
+│   ├── HttpCloudSyncBackend.kt implementazione HTTP alternativa (SYNC_BASE_URL)
 │   ├── QualityPolicy.kt       scelta/ordine qualità + StreamExpiry (margine 120 s)
 ├── ui/
 │   ├── MainActivity.kt        top bar (Home/Cerca/La mia lista/Impostazioni) + 4 schermate
@@ -188,49 +189,21 @@ rete/5xx, i mirror `.co`, `.to`, `.it`.
   dati in cache compaiono subito; in background si chiede solo la prima pagina. Se il totale
   non cambia non si scarica altro; se cresce si aggiorna solo il blocco di coda; scorrendo la
   griglia si caricano i blocchi mancanti su richiesta.
-- **Account opzionale** (`SyncManager`/`AuthRepository`): device code da confermare su
-  telefono/PC oppure import/export di un token compatto. La sync scambia un `SyncPayload`
-  GZIP+JSON con cronologia/minutaggi, episodi visti e indice della cache episodi; i conflitti
-  sono risolti in modo deterministico (timestamp più recente, poi avanzamento maggiore, poi
-  chiave stabile) e l'app resta 100% offline-first. Senza `SYNC_BASE_URL` il backend non è
-  configurato e la sezione account lo dice chiaramente.
+- **Account Google Drive facoltativo**: login con codice, import/export del token e sync
+  automatica/offline-first di "Continua a guardare", episodi visti, lista salvata, nickname e
+  indice cache. Il payload è compresso GZIP+JSON; i conflitti vengono risolti in modo
+  deterministico. Android e desktop possono condividere questi dati con lo stesso account.
+- Le immagini e i video non fanno parte del payload. La cache episodi locale conserva solo
+  metadati; i video restano in streaming e non vengono scaricati.
 
-### Sincronizzazione tra dispositivi: opzioni (non ancora attiva)
+### Sincronizzazione tra dispositivi
 
-Cosa si sincronizza (senza mai toccare i video: nessun download, nessun file salvato):
-
-- **Già nel payload** (`SyncPayload` in `Sync.kt`, GZIP+JSON, pochi KB): "Continua a guardare"
-  con minutaggio, episodi visti (ID) e indice della cache episodi (anime, totale episodi,
-  poster). Il merge tra dispositivi è già pronto e deterministico (`SyncMergePolicy`), la
-  sincronizzazione è offline-first (`SyncManager`) e login device-code / import-export token
-  sono già nella schermata Impostazioni.
-- **Estendibile** (payload v2): blocchi episodi della cache su disco (solo metadati JSON, max
-  40 serie) e qualità predefinita. Le immagini non vanno sincronizzate: si riscaricano.
-- **Manca solo il backend**: un'implementazione di `CloudSyncBackend` (4 metodi: `requestDeviceCode`,
-  `pollDeviceToken`, `downloadSnapshot`, `uploadSnapshot`) da collegare in `App.kt`.
-
-| Opzione | Come funziona | Pro | Contro |
-|---|---|---|---|
-| **Server HTTP già supportato** | `-Panimestream.syncBaseUrl=https://...`: il server espone `/device/code`, `/device/token`, `/sync` (GET/PUT GZIP). ~100 righe su Cloudflare Worker + KV, Supabase o un VPS. | Zero modifiche all'app; funziona su ogni Fire TV; nessun account Google | Va ospitato (piccolo costo o dominio) |
-| **Google Drive** | Nuovo `GoogleDriveSyncBackend`: OAuth 2.0 device-code per TV (codice da confermare su google.com/device da telefono/PC, come il dialogo "Accedi con codice" già presente) + cartella nascosta `appDataFolder` (scope `drive.appdata`, non compare in "I miei file") con un file `animestream-sync.json.gz`. | Gratis, nessun server da mantenere, dati nel Drive dell'utente, versioni/backup inclusi | Serve un progetto Google Cloud con OAuth client "TV e dispositivi a input limitato"; niente Google Play Services su Fire TV → solo REST via OkHttp + refresh token, niente SDK Google |
-| **WebDAV / Nextcloud** | `WebDavSyncBackend` con URL + password applicativa (o token), un file JSON per utente. | Immediato se c'è già un NAS/Nextcloud; nessun OAuth | Richiede server o account Nextcloud |
-
-Google Drive nel dettaglio, se si sceglie questa strada:
-
-1. Google Cloud → abilita Google Drive API → crea un OAuth client "TVs and Limited Input
-   devices" → scope `https://www.googleapis.com/auth/drive.appdata`.
-2. `requestDeviceCode()` chiama l'endpoint device OAuth di Google; `pollDeviceToken()` fa
-   polling sul token endpoint finché l'utente conferma il codice sul telefono/PC. Access token
-   (1 h) + refresh token in `AuthSession`; refresh automatico su 401. Nessuna dipendenza nuova.
-3. `downloadSnapshot()` cerca il file in `appDataFolder` (`files.list`) e lo scarica
-   (`files.get?alt=media`); `uploadSnapshot()` lo crea/aggiorna (multipart o `files.update` con
-   `If-Match`/ETag e, su 412, ri-scarica + ri-merge + ritenta).
-4. Limite già noto da sistemare: le cancellazioni non hanno tombstone, quindi una voce rimossa
-   può tornare da un altro dispositivo; servono timestamp di cancellazione nel payload.
-
-In sintesi: **Google Drive è fattibile** e si incastra bene nel flusso device-code già
-esistente; se serve qualcosa di operativo subito senza OAuth, la via più corta è un mini server
-compatibile con `HttpCloudSyncBackend` (o WebDAV se c'è già un NAS).
+Il login Google Drive è facoltativo: senza account le app continuano a funzionare offline e
+salvano i dati localmente. Collegando lo stesso account, Android e desktop sincronizzano
+cronologia, progressi, lista salvata, nickname e indice della cache episodi tramite un payload
+GZIP+JSON. Le modifiche vengono unite deterministicamente; immagini e video non vengono caricati.
+Per la build desktop il client secret OAuth va configurato nell'ambiente come
+`ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET` e non va inserito nei sorgenti.
 
 ### "Memoria volatile": cosa significa qui
 
@@ -270,13 +243,10 @@ compatibile con `HttpCloudSyncBackend` (o WebDAV se c'è già un NAS).
 
 ## Limiti noti / non fatti
 
-- Account/sync: il backend HTTP (`HttpCloudSyncBackend`) è incluso ma va configurato con
-  `-Panimestream.syncBaseUrl=https://...` (endpoint `/device/code`, `/device/token`, `/sync`);
-  senza backend l'app funziona in locale e lo indica. Google Drive/WebDAV sono solo opzioni
-  descritte sopra, non implementate. La cancellazione locale della cronologia non cancella la
-  copia già sincronizzata nell'account (al prossimo sync tornerebbe).
-- Sync: le cancellazioni non hanno tombstone; il merge è un'unione deterministica (timestamp
-  più recente / avanzamento maggiore), quindi "vince" chi ha lo stato più recente.
+- La sync Google Drive è facoltativa; senza account lo stato resta locale. La build desktop
+  richiede `ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET` nell'ambiente per abilitare il login.
+- Il backend HTTP (`HttpCloudSyncBackend`) resta un'alternativa per chi configura
+  `-Panimestream.syncBaseUrl=https://...` con gli endpoint previsti.
 - Download completi: `episodes()` scarica tutte le pagine in sequenza con pacing; la UI usa
   `episodePage()` + cache, quindi il problema si presenta solo per chiamate legacy.
 - Stream HLS: viene riconosciuto dall'estensione `.m3u8` dell'URL risolto; il backend AnimeUnity
@@ -291,26 +261,27 @@ compatibile con `HttpCloudSyncBackend` (o WebDAV se c'è già un NAS).
 
 ## Versione PC (Windows)
 
-In `desktop/` c'è l'app **Electron** con la stessa UX (Home con hero, Cerca, scheda anime con
-edizioni DUB/SUB e dialog qualità, player, "La mia lista", Impostazioni) ma per tastiera e mouse:
+La build Electron 1.9.0 in `desktop/` porta su PC Home, ricerca, scheda con selezione DUB/SUB,
+player e lista. Supporta caroselli con frecce, scroll verticale, ricerca seek trascinando la
+barra del player, fullscreen e nascondimento del puntatore dopo l'inattività. La ripresa, i
+preferiti e le preferenze sono locali; la sync Google Drive è opzionale.
 
-- il player è `<video>` Chromium sullo stesso MP4 firmato: **niente file salvati**, sessione
-  non persistente (cache solo in RAM), watchdog a 12 s che rinnova l'URL se il CDN si blocca;
-- tutto il traffico API passa dal processo principale (`desktop/src/api.js`, stesse regole:
-  pacing 1,05 s, retry 429, failover domini, verifica video id);
-- unico stato su disco: `%APPDATA%\AnimeStream\animestream-state.json` (ripresa, visti, qualità);
-- trailer: si apre nel browser predefinito.
+Il player Chromium riproduce il flusso firmato senza salvare il video. Le API passano dal
+processo principale Electron; cache delle immagini e contenuti video sono solo in memoria.
+Per eseguire o compilare:
 
 ```powershell
 cd desktop
 npm install
-npm start              # dal sorgente
-npm run dist:zip       # ricrea il pacchetto portabile
+npm start
+npm run dist:dir       # cartella portabile Windows
+npm run dist:zip       # ZIP della cartella generata
+npm test               # 16 test unitari
+npm run test:e2e       # 40 controlli end-to-end con playback
 ```
 
-Comandi: frecce + Invio (focus spaziale), Esc/Backspace indietro; nel player Spazio play/pausa,
-← → ±10 s, ↑ ↓ volume, M muto, F schermo intero, Esc esci; nella lista Canc rimuove la voce.
-Dettagli e mappa dei file in [`desktop/README.md`](desktop/README.md).
+Non aggiungere al repository eseguibili o cartelle build: sono grandi e si generano localmente.
+Dettagli, variabili di configurazione e comandi sono in [`desktop/README.md`](desktop/README.md).
 
 ## Licenze e riferimento
 

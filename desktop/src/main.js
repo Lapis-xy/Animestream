@@ -1,11 +1,62 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard } = require('electron');
 const path = require('path');
 const api = require('./api');
 const store = require('./store');
+const { EpisodeCacheStore, createRepository } = require('./episodeCache');
+const aniskip = require('./aniskip');
+const sync = require('./sync');
+const avatar = require('./avatar');
+
+const DEFAULT_GOOGLE_CLIENT_ID = '589682815273-kvkl76sl0a49d8e2ndg7bv0mk4b8homs.apps.googleusercontent.com';
+const DEFAULT_GOOGLE_CLIENT_SECRET = '';
 
 let mainWindow = null;
+let userDataDir = '';
+let cache = null;
+let repository = null;
+let auth = null;
+let backend = null;
+let syncManager = null;
+
+function envOr(name, fallback) {
+  const value = process.env[name];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+}
+
+function accountState() {
+  const session = auth ? auth.session() : null;
+  const loggedIn = !!session;
+  const label = loggedIn ? auth.label() : '';
+  const rawInitial = loggedIn
+    ? (Array.from(label).find((c) => /[\p{L}\p{N}]/u.test(c)) || 'U')
+    : '+';
+  const initial = rawInitial === '+' ? '+' : rawInitial.toUpperCase();
+  const configured = !!(backend && backend.clientId && backend.clientSecret);
+  return {
+    loggedIn,
+    label,
+    displayName: session ? String(session.displayName || '') : '',
+    nickname: session ? String(session.nickname || '') : '',
+    configured,
+    drive: !!backend,
+    dirty: syncManager ? syncManager.isDirty() : false,
+    lastSyncAt: syncManager ? syncManager.lastSyncAt() : 0,
+    initial,
+    avatarDataUrl: avatar.loadDataUrl(userDataDir),
+    hasCustomAvatar: avatar.hasCustomAvatar(userDataDir),
+  };
+}
+
+function broadcastState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('state:changed', accountState());
+  } catch (e) {
+    // Window may be navigating/closed.
+  }
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -13,7 +64,7 @@ function createWindow() {
     height: 780,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#0B0F14',
+    backgroundColor: '#080B10',
     title: 'AnimeStream',
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     autoHideMenuBar: true,
@@ -23,7 +74,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       // No "persist:" prefix -> in-memory session. The HTTP cache of images/media
-      // lives only in RAM and disappears when the app closes.
+      // lives only in RAM and disappears when the app closes. No video is stored.
       partition: 'animestream-memory',
       backgroundThrottling: false,
       spellcheck: false,
@@ -32,7 +83,9 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (typeof url === 'string' && url.startsWith('https://')) shell.openExternal(url);
+    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+      shell.openExternal(url);
+    }
     return { action: 'deny' };
   });
   mainWindow.on('closed', () => {
@@ -41,19 +94,129 @@ function createWindow() {
 }
 
 function registerIpc() {
+  // ---------------------------------------------------------------- catalogue
   ipcMain.handle('api:archive', (_e, opts) => api.archive(opts || {}));
+  ipcMain.handle('api:episodePage', (_e, animeId, start) => api.episodePage(Number(animeId), Number(start) || 1));
   ipcMain.handle('api:episodes', (_e, animeId, knownCount) => api.episodes(Number(animeId), Number(knownCount) || 0));
   ipcMain.handle('api:renditions', (_e, episodeId, videoId) => api.renditions(Number(episodeId), Number(videoId)));
   ipcMain.handle('api:resolve', (_e, videoId, quality) => api.resolve(Number(videoId), Number(quality)));
   ipcMain.handle('api:trailer', (_e, anilistId) => api.trailer(Number(anilistId)));
 
+  // ---------------------------------------------------------------- watch state
   ipcMain.handle('watch:get', () => store.snapshot());
   ipcMain.handle('watch:save', (_e, entry) => store.saveProgress(entry));
   ipcMain.handle('watch:complete', (_e, episodeId) => store.markCompleted(Number(episodeId)));
   ipcMain.handle('watch:remove', (_e, episodeId) => store.removeContinue(Number(episodeId)));
+  ipcMain.handle('watch:removeAnime', (_e, animeId) => {
+    const removed = store.removeContinueByAnime(Number(animeId));
+    return { removed, state: store.snapshot() };
+  });
+  ipcMain.handle('watch:setStatus', (_e, record, status) => store.setAnimeStatus(record, status));
   ipcMain.handle('watch:clear', () => store.clearAll());
   ipcMain.handle('settings:setQuality', (_e, quality) => store.setDefaultQuality(String(quality)));
+  ipcMain.handle('settings:setSkipMode', (_e, mode) => store.setSkipMode(String(mode)));
+  ipcMain.handle('settings:setSkipIncludeEd', (_e, enabled) => store.setSkipIncludeEd(!!enabled));
+  ipcMain.handle('settings:setSkipIncludeRecap', (_e, enabled) => store.setSkipIncludeRecap(!!enabled));
 
+  // ---------------------------------------------------------------- detail / episodes
+  ipcMain.handle('detail:cached', (_e, animeId) => {
+    try { return cache.load(Number(animeId)); } catch (e) { return null; }
+  });
+  ipcMain.handle('detail:revalidate', (_e, record) => repository.revalidate(record, cache.load(Number(record && record.id))));
+  ipcMain.handle('detail:loadBlock', (_e, animeId, start) => repository.loadBlock(Number(animeId), Number(start)));
+  ipcMain.handle('player:nextEpisode', (_e, animeId, currentEpisodeId, language) =>
+    repository.nextEpisode(Number(animeId), Number(currentEpisodeId), language === undefined ? null : language)
+  );
+
+  // ---------------------------------------------------------------- AniSkip
+  ipcMain.handle('aniskip:fetch', (_e, malId, episodeNumber, lengthSec) =>
+    aniskip.fetchSkipTimes(Number(malId), Number(episodeNumber), Number(lengthSec) || 0)
+  );
+
+  // ---------------------------------------------------------------- account & sync
+  ipcMain.handle('account:state', () => accountState());
+  ipcMain.handle('account:loginBegin', async () => {
+    if (!backend) throw new Error('Sincronizzazione cloud non configurata in questa build.');
+    return auth.beginDeviceLogin(backend);
+  });
+  ipcMain.handle('account:loginPoll', async (_e, challenge) => {
+    if (!backend) return { type: 'failed', message: 'Sincronizzazione cloud non configurata in questa build.' };
+    const result = await auth.pollDeviceLogin(backend, challenge || {});
+    if (result && result.type === 'authorized') {
+      broadcastState();
+      syncManager.requestSync();
+    }
+    return result;
+  });
+  ipcMain.handle('account:logout', () => {
+    if (backend) backend.clearCache();
+    auth.logout();
+    broadcastState();
+    return accountState();
+  });
+  ipcMain.handle('account:setNickname', (_e, nickname) => {
+    const ok = auth.updateNickname(String(nickname === null || nickname === undefined ? '' : nickname));
+    if (ok) {
+      syncManager.markDirty();
+      syncManager.requestSync();
+      broadcastState();
+    }
+    return ok;
+  });
+  ipcMain.handle('account:exportToken', () => auth.exportToken());
+  ipcMain.handle('account:importToken', (_e, token) => {
+    const ok = auth.importToken(String(token === null || token === undefined ? '' : token));
+    if (ok) {
+      broadcastState();
+      syncManager.requestSync();
+    }
+    return ok;
+  });
+  ipcMain.handle('sync:now', async () => {
+    const outcome = await syncManager.syncNow();
+    broadcastState();
+    return outcome;
+  });
+  ipcMain.handle('sync:request', () => {
+    syncManager.requestSync().catch(() => {});
+    return true;
+  });
+
+  // ---------------------------------------------------------------- avatar
+  ipcMain.handle('avatar:pickFile', async () => {
+    let result;
+    try {
+      result = await dialog.showOpenDialog(mainWindow || undefined, {
+        title: 'Scegli immagine profilo',
+        properties: ['openFile'],
+        filters: [{ name: 'Immagini', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'] }],
+      });
+    } catch (e) {
+      return false;
+    }
+    if (!result || result.canceled || !Array.isArray(result.filePaths) || result.filePaths.length === 0) {
+      return null;
+    }
+    const ok = avatar.saveFromFile(userDataDir, result.filePaths[0]);
+    if (ok) broadcastState();
+    return ok;
+  });
+  ipcMain.handle('avatar:saveFromUrl', async (_e, url) => {
+    const ok = await avatar.saveFromUrl(userDataDir, String(url === null || url === undefined ? '' : url));
+    if (ok) broadcastState();
+    return ok;
+  });
+  ipcMain.handle('avatar:remove', () => {
+    avatar.removeAvatar(userDataDir);
+    broadcastState();
+    return true;
+  });
+
+  // ---------------------------------------------------------------- misc
+  ipcMain.handle('clipboard:copy', (_e, text) => {
+    clipboard.writeText(String(text === null || text === undefined ? '' : text));
+    return true;
+  });
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
     baseUrl: api.baseUrl(),
@@ -61,19 +224,72 @@ function registerIpc() {
     versions: { electron: process.versions.electron, chrome: process.versions.chrome },
   }));
   ipcMain.handle('open:external', (_e, url) => {
-    if (typeof url === 'string' && url.startsWith('https://')) shell.openExternal(url);
+    if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+      shell.openExternal(url);
+    }
+    return true;
   });
 }
 
-app.whenReady().then(() => {
-  store.init(app.getPath('userData'));
-  registerIpc();
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.whenReady().then(() => {
+    userDataDir = app.getPath('userData');
+    const clientId = envOr('ANIMESTREAM_GOOGLE_DRIVE_CLIENT_ID', DEFAULT_GOOGLE_CLIENT_ID);
+    const clientSecret = envOr('ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET', DEFAULT_GOOGLE_CLIENT_SECRET);
+
+    auth = new sync.AuthRepository(userDataDir);
+    backend = new sync.GoogleDriveSyncBackend({
+      clientId,
+      clientSecret,
+      deviceCodeUrl: envOr('ANIMESTREAM_GOOGLE_DEVICE_CODE_URL', sync.GOOGLE_CONSTANTS.DEFAULT_DEVICE_CODE_URL),
+      tokenUrl: envOr('ANIMESTREAM_GOOGLE_TOKEN_URL', sync.GOOGLE_CONSTANTS.DEFAULT_TOKEN_URL),
+      driveApi: envOr('ANIMESTREAM_GOOGLE_DRIVE_API', sync.GOOGLE_CONSTANTS.DEFAULT_DRIVE_API),
+      uploadApi: envOr('ANIMESTREAM_GOOGLE_UPLOAD_API', sync.GOOGLE_CONSTANTS.DEFAULT_UPLOAD_API),
+    });
+
+    store.init(userDataDir, {
+      onChange: () => {
+        if (syncManager) syncManager.markDirty();
+        broadcastState();
+      },
+    });
+    cache = new EpisodeCacheStore(path.join(userDataDir, 'episode-cache'));
+    repository = createRepository(api, cache, () => {
+      if (syncManager) syncManager.markDirty();
+    });
+    syncManager = new sync.SyncManager({
+      dir: userDataDir,
+      store,
+      cache,
+      auth,
+      backend,
+      onStateChange: () => broadcastState(),
+    });
+
+    registerIpc();
+    createWindow();
+
+    // Same as Android: try an automatic sync at startup when an account is linked.
+    setTimeout(() => {
+      if (auth.session()) syncManager.requestSync().catch(() => {});
+    }, 600);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
