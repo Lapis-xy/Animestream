@@ -3,6 +3,7 @@ package com.animestream.tv.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.VisibleForTesting
+import com.animestream.tv.util.AvatarStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ object SyncManager {
     private const val MAX_PASSES = 2
 
     private var prefs: SharedPreferences? = null
+    private var appContext: Context? = null
 
     @Volatile
     private var backend: CloudSyncBackend? = null
@@ -41,8 +43,9 @@ object SyncManager {
     private var dirtyGeneration = 0L
 
     fun init(context: Context, cloudBackend: CloudSyncBackend? = null) {
+        appContext = context.applicationContext
         if (prefs == null) {
-            prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         }
         if (cloudBackend != null) backend = cloudBackend
     }
@@ -123,6 +126,12 @@ object SyncManager {
             // Fold any local change that happened during the network round trip.
             val latest = buildLocalPayload()
             val merged = if (latest != local) SyncMergePolicy.merge(latest, outcome.merged) else outcome.merged
+            if (
+                merged.avatarUpdatedAtMs > 0L &&
+                !AvatarStore.applySyncedAvatar(contextForAvatar(), merged.avatarData, merged.avatarUpdatedAtMs)
+            ) {
+                return@withLock SyncOutcome.Failed("Immagine profilo sincronizzata non valida")
+            }
             WatchStore.applyMerged(merged)
             EpisodeCache.mergeIndex(merged.episodeIndex)
             if (merged.nickname.isNotBlank() && merged.nicknameUpdatedAtMs > session.nicknameUpdatedAtMs) {
@@ -148,6 +157,7 @@ object SyncManager {
     }
 
     private fun buildLocalPayload(): SyncPayload {
+        val context = contextForAvatar()
         val entries = WatchStore.continueEntries()
         val removed = WatchStore.removedContinueEntries()
         val watched = WatchStore.watchedIds().sorted()
@@ -161,6 +171,7 @@ object SyncManager {
             index.maxOfOrNull { it.updatedAtMs } ?: 0L,
             saved.maxOfOrNull { it.updatedAtMs } ?: 0L,
             session?.nicknameUpdatedAtMs ?: 0L,
+            AvatarStore.updatedAtMs(context),
         )
         return SyncPayload(
             version = SyncPayloadCodec.CURRENT_VERSION,
@@ -172,12 +183,17 @@ object SyncManager {
             nicknameUpdatedAtMs = session?.nicknameUpdatedAtMs ?: 0L,
             savedAnime = saved,
             removedContinue = removed,
+            avatarData = AvatarStore.snapshotBase64(context),
+            avatarUpdatedAtMs = AvatarStore.updatedAtMs(context),
         )
     }
+
+    private fun contextForAvatar(): Context = checkNotNull(appContext) { "SyncManager non inizializzato" }
 
     @VisibleForTesting
     fun resetForTests() {
         prefs = null
+        appContext = null
         backend = null
         requestInFlight = false
         dirtyGeneration = 0L

@@ -14,6 +14,7 @@ reference/
 desktop/node_modules/
 desktop/dist/
 desktop/dist-*/
+desktop/build/google-drive-client-secret.txt
 
 # Segreti di firma (vedi signing/README.md)
 signing/*.jks

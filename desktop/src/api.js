@@ -256,6 +256,37 @@ function parseArchive(json) {
   };
 }
 
+function parseAnimeSeasons(json) {
+  const root = JSON.parse(json);
+  const edges = root && root.data && root.data.Media &&
+    root.data.Media.relations && Array.isArray(root.data.Media.relations.edges)
+    ? root.data.Media.relations.edges
+    : [];
+  const seasons = [];
+  const seen = new Set();
+  for (const edge of edges) {
+    const node = edge && edge.node;
+    const relationType = String(edge && edge.relationType || '').toUpperCase();
+    if (!node || String(node.type || '').toUpperCase() !== 'ANIME') continue;
+    if (relationType !== 'PREQUEL' && relationType !== 'SEQUEL') continue;
+    const id = Number(node.id) || 0;
+    if (id <= 0 || seen.has(id)) continue;
+    const titles = node.title && typeof node.title === 'object' ? node.title : {};
+    const title = firstNonBlank(titles.english, titles.romaji, titles.native);
+    if (!title) continue;
+    seen.add(id);
+    seasons.push({
+      id,
+      malId: Number(node.idMal) > 0 ? Number(node.idMal) : null,
+      title,
+      relationType,
+      seasonYear: Number(node.seasonYear) || 0,
+      format: String(node.format || ''),
+    });
+  }
+  return seasons;
+}
+
 function parseEpisodes(json) {
   const root = JSON.parse(json);
   const arr = Array.isArray(root.episodes) ? root.episodes : [];
@@ -364,6 +395,85 @@ async function archive({ query = null, sortBy = null, language = null, status = 
   return parseArchive(await apiGet('/api/archive', params));
 }
 
+const animeSeasonsCache = new Map();
+const animeRelationsCache = new Map();
+
+function cachedAnimeRelations(id) {
+  if (animeRelationsCache.has(id)) return animeRelationsCache.get(id);
+  const lookup = fetchAnimeRelations(id);
+  animeRelationsCache.set(id, lookup);
+  lookup.catch(() => animeRelationsCache.delete(id));
+  return lookup;
+}
+
+function fetchAnimeRelations(id) {
+  return new Promise((resolvePromise, reject) => {
+    const payload = JSON.stringify({
+      query: 'query($id:Int){Media(id:$id,type:ANIME){relations{edges{relationType node{id idMal type format seasonYear title{english romaji native}}}}}}',
+      variables: { id },
+    });
+    const req = https.request(
+      {
+        hostname: 'graphql.anilist.co',
+        path: '/',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'User-Agent': USER_AGENT,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const status = res.statusCode || 0;
+          if (status < 200 || status >= 300) {
+            reject(new Error('AniList non disponibile (HTTP ' + status + ')'));
+            return;
+          }
+          try {
+            resolvePromise(parseAnimeSeasons(Buffer.concat(chunks).toString('utf8')));
+          } catch (error) {
+            reject(new Error('Risposta AniList non valida'));
+          }
+        });
+        res.on('error', reject);
+      }
+    );
+    req.setTimeout(10000, () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+function animeSeasons(anilistId) {
+  const id = Number(anilistId);
+  if (!Number.isFinite(id) || id <= 0) return Promise.resolve([]);
+  if (animeSeasonsCache.has(id)) return animeSeasonsCache.get(id);
+  const lookup = (async () => {
+    const queue = [{ id, depth: 0 }];
+    const visited = new Set([id]);
+    const seasons = new Map();
+    while (queue.length > 0 && visited.size < 20) {
+      const current = queue.shift();
+      const related = await cachedAnimeRelations(current.id);
+      for (const season of related) {
+        if (visited.has(season.id)) continue;
+        visited.add(season.id);
+        seasons.set(season.id, { ...season, depth: current.depth + 1 });
+        queue.push({ id: season.id, depth: current.depth + 1 });
+        if (visited.size >= 20) break;
+      }
+    }
+    return [...seasons.values()];
+  })();
+  animeSeasonsCache.set(id, lookup);
+  lookup.catch(() => animeSeasonsCache.delete(id));
+  return lookup;
+}
+
 async function episodePage(animeId, start = 1) {
   const id = Number(animeId) || 0;
   const from = Math.max(Number(start) || 1, 1);
@@ -447,6 +557,7 @@ module.exports = {
   REFRESH_MARGIN_SEC,
   baseUrl,
   archive,
+  animeSeasons,
   episodePage,
   episodes,
   renditions,
@@ -454,6 +565,7 @@ module.exports = {
   trailer,
   parseRecord,
   parseArchive,
+  parseAnimeSeasons,
   parseEpisodes,
   parseDownloads,
   parseResolvedLocation,

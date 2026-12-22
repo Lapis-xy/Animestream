@@ -8,15 +8,22 @@ Windows viene generato con electron-builder.
 
 - **Home**: banner hero, continua a guardare e righe di anime; le righe scorrono con frecce
   laterali e la rotella del mouse scorre la pagina verticalmente.
-- **Ricerca e scheda**: filtri per doppiati/sottotitolati, selezione DUB/SUB, episodi con stato
-  visto/in corso e scelta della qualità disponibile.
+- **Ricerca e scheda**: risultati aggiornati mentre digiti, filtri per doppiati/sottotitolati,
+  generi, anno e studio, stagioni collegate scorrevoli, episodi filtrabili e scelta della qualità.
 - **Player**: streaming MP4 senza salvare i video, ripresa automatica, controlli tastiera e
-  mouse, seek trascinabile, schermo intero, salto intro AniSkip e controlli che si nascondono
-  dopo l'inattività del puntatore.
-- **La mia lista e impostazioni**: anime salvati, qualità predefinita, stato di visione,
-  preferenze AniSkip e profilo con immagine personalizzabile.
-- **Sync facoltativa con Google Drive**: login con codice, nickname e sincronizzazione di
-  cronologia, lista e progresso. Le funzioni locali restano disponibili offline; il video non
+  mouse, volume regolabile e muto, seek trascinabile, schermo intero e pulsante AniSkip attivo
+  solo durante l'intervallo da saltare. Gli episodi vengono segnati come visti all'inizio
+  dell'ending (quando AniSkip lo rileva); i film, negli ultimi 10 minuti. Il riquadro arancione
+  del prossimo episodio appare all'inizio dell'ending, scompare se si torna indietro e non
+  precarica il video. L'avvio automatico ha 5 secondi di preavviso e può partire all'inizio
+  oppure alla fine dell'ending.
+- **La mia lista e impostazioni**: riepilogo della raccolta, ripresa in evidenza, anime salvati,
+  qualità predefinita, stato di visione,
+  preferenze AniSkip e profilo con immagine personalizzabile. Gli anime in riproduzione passano
+  in «In visione»; l'ultimo episodio di una serie conclusa la sposta in «Completati».
+- **Sync facoltativa con Google Drive**: login con codice, nickname, immagine profilo e
+  sincronizzazione di cronologia, lista e progresso. La sync parte all'avvio dell'app. Le funzioni
+  locali restano disponibili offline; il video non
   viene mai sincronizzato né scaricato.
 - I trailer si aprono nel browser predefinito.
 
@@ -33,24 +40,31 @@ npm start                # avvia l'app dal sorgente
 
 npm run dist:dir         # -> dist/win-unpacked/AnimeStream.exe (cartella portabile)
 npm run dist:zip         # -> dist/AnimeStream-1.9.0-win-x64.zip
+npm run dist:installer   # -> dist/AnimeStream Setup 1.9.0.exe (installer Windows)
 ```
 
-I pacchetti sono generati localmente e non vanno aggiunti al repository: l'eseguibile contiene
-Electron e supera i limiti pratici per una normale modifica sorgente. Per condividere una build,
-usa lo ZIP portabile. Per abilitare il login Google Drive imposta
-`ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET` nell'ambiente prima di avviare o compilare l'app; non
-inserire credenziali nei sorgenti o nel repository.
+L'installer permette di scegliere la cartella (predefinita sotto `%LOCALAPPDATA%\Programs`),
+installa lì l'app completa di DLL e risorse, crea le scorciatoie sul desktop e nel menu Start e
+aggiunge la voce di disinstallazione di Windows. I dati utente in `%APPDATA%\AnimeStream` restano
+separati dall'app installata. I pacchetti sono generati localmente e non vanno aggiunti al repository:
+l'eseguibile contiene Electron e supera i limiti pratici per una normale modifica sorgente. Per
+condividere una build portabile, usa lo ZIP. Le build Windows leggono il client secret da
+`ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET` oppure da `animestream.googleDriveClientSecret` in
+`local.properties` e lo includono nel pacchetto; in sviluppo (`npm start`) va invece impostato
+nell'ambiente del processo. Un segreto incluso in un'app desktop è estraibile da chiunque riceva
+l'installer: non inserirlo nel codice sorgente o nel repository e distribuisci il pacchetto solo
+considerando il client OAuth come pubblico.
 
 ## Comandi da tastiera
 
 | Dove | Tasti |
 |---|---|
 | Navigazione | frecce per spostare il focus, Invio per attivare, Esc/Backspace per tornare indietro |
-| Cerca | digita e premi Invio; freccia giù passa ai filtri e poi ai risultati |
+| Cerca | digita per aggiornare i risultati; Invio avvia subito la ricerca |
 | Scheda anime | Invio su un episodio apre la scelta qualità; Esc annulla |
 | Player | Spazio/Invio play-pausa · ← → ±10 s · ↑ ↓ volume · M muto · F fullscreen · Esc esci |
 | La mia lista | Invio riprende; Canc apre le azioni di rimozione |
-| Mouse | clic per navigare; trascina la barra per cercare; il puntatore e i controlli si nascondono quando il mouse resta fermo |
+| Mouse | clic per navigare; trascina la barra per cercare; rotella sul player per regolare il volume |
 
 ## Architettura
 
@@ -68,7 +82,7 @@ desktop/
 │   ├── episodeCache.js     cache episodi e paginazione
 │   ├── aniskip.js          gestione degli intervalli AniSkip
 │   ├── sync.js             login e sincronizzazione Google Drive
-│   ├── avatar.js           immagine profilo locale
+│   ├── avatar.js           immagine profilo locale e applicazione avatar sincronizzati
 │   └── *.test.js           test unitari dei moduli desktop
 └── renderer/
     ├── index.html / styles.css
@@ -90,9 +104,9 @@ desktop/
 
 ```powershell
 cd desktop
-npm test           # 16 test unitari
+npm test           # test unitari
 npm run test:live  # test sul servizio live (richiede rete)
-npm run test:e2e   # 40 controlli end-to-end, include streaming video
+npm run test:e2e   # controlli end-to-end, include streaming video
 ```
 
 Per testare il pacchetto compilato in PowerShell:

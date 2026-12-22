@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('anime', {
   archive: (opts) => ipcRenderer.invoke('api:archive', opts),
+  animeSeasons: (anilistId) => ipcRenderer.invoke('api:animeSeasons', anilistId),
   episodePage: (animeId, start) => ipcRenderer.invoke('api:episodePage', animeId, start),
   episodes: (animeId, knownCount) => ipcRenderer.invoke('api:episodes', animeId, knownCount),
   renditions: (episodeId, videoId) => ipcRenderer.invoke('api:renditions', episodeId, videoId),
@@ -18,6 +19,9 @@ contextBridge.exposeInMainWorld('anime', {
   setAnimeStatus: (record, status) => ipcRenderer.invoke('watch:setStatus', record, status),
   clearAll: () => ipcRenderer.invoke('watch:clear'),
   setDefaultQuality: (quality) => ipcRenderer.invoke('settings:setQuality', quality),
+  setVolumeBoostEnabled: (enabled) => ipcRenderer.invoke('settings:setVolumeBoostEnabled', enabled),
+  setAutoPlayNext: (enabled) => ipcRenderer.invoke('settings:setAutoPlayNext', enabled),
+  setAutoNextTiming: (timing) => ipcRenderer.invoke('settings:setAutoNextTiming', timing),
   setSkipMode: (mode) => ipcRenderer.invoke('settings:setSkipMode', mode),
   setSkipIncludeEd: (enabled) => ipcRenderer.invoke('settings:setSkipIncludeEd', enabled),
   setSkipIncludeRecap: (enabled) => ipcRenderer.invoke('settings:setSkipIncludeRecap', enabled),

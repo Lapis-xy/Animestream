@@ -12,6 +12,7 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.animestream.tv.data.AuthRepository
+import com.animestream.tv.data.SyncManager
 import com.animestream.tv.databinding.ActivityMainBinding
 import com.animestream.tv.util.AvatarStore
 import com.animestream.tv.util.tvFocus
@@ -37,6 +38,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val ok = AvatarStore.saveFromUri(this@MainActivity, uri)
             if (ok) {
+                SyncManager.markDirty()
+                SyncManager.requestSync()
                 refreshAccountChip()
                 onAvatarChanged?.invoke()
                 Toast.makeText(this@MainActivity, "Immagine profilo aggiornata", Toast.LENGTH_SHORT).show()
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SyncManager.requestSync()
         refreshAccountChip()
         updateClock()
         if (currentTab >= 0) screens.getOrNull(currentTab)?.onResumed()

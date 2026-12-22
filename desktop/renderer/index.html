@@ -9,10 +9,10 @@
 </head>
 <body>
   <header id="topbar">
-    <div id="brand">AnimeStream</div>
+    <div id="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.8v16.4L19.2 12 5 3.8z" /></svg><span>AnimeStream</span></div>
     <nav id="mainNav">
-      <button class="nav focusable" data-tab="search">⌕&nbsp;&nbsp;Cerca</button>
       <button class="nav focusable selected" data-tab="home">Home</button>
+      <button class="nav focusable" data-tab="search">⌕&nbsp;&nbsp;Cerca</button>
       <button class="nav focusable" data-tab="list">La mia lista</button>
     </nav>
     <div class="top-spacer"></div>
@@ -60,6 +60,10 @@
           <div id="seekBuffered" class="seek-buffered"></div>
           <div id="pBarFill" class="seek-fill"></div>
           <div id="seekThumb" class="seek-thumb"></div>
+          <div id="seekPreview" class="seek-preview hidden">
+            <video id="seekPreviewFrame" muted playsinline aria-hidden="true"></video>
+            <span id="seekPreviewTime"></span>
+          </div>
         </div>
         <span id="pDuration" class="p-time p-duration">0:00</span>
       </div>
@@ -90,15 +94,27 @@
             <path fill="currentColor" d="M4 10V4h6v2H6v4H4zm10-6h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 4v-4h2v6h-6v-2h4z"/>
           </svg>
         </button>
+        <div class="volume-control" role="group" aria-label="Controlli volume">
+          <button id="btnMute" class="p-pill p-icon-pill focusable" type="button" aria-label="Disattiva audio" aria-pressed="false">
+            <svg id="iconVolume" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm12.5 3a3.5 3.5 0 0 0-2-3.16v6.31a3.5 3.5 0 0 0 2-3.15zm-2-8.77v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/>
+            </svg>
+            <svg id="iconVolumeMuted" class="hidden" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="currentColor" d="M3 9v6h4l5 4V5L7 9H3zm13.59 3 2.7-2.7-1.41-1.41-2.7 2.7-2.7-2.7-1.41 1.41 2.7 2.7-2.7 2.7 1.41 1.41 2.7-2.7 2.7 2.7 1.41-1.41-2.7-2.7z"/>
+            </svg>
+          </button>
+          <input id="volumeSlider" class="volume-slider focusable" type="range" min="0" max="1.5" step="0.05" value="1" aria-label="Volume" />
+        </div>
       </div>
     </div>
 
     <button id="btnFloatingSkip" class="floating-skip hidden focusable" type="button"></button>
     <div id="playerPulse" class="player-pulse hidden"></div>
-    <div id="overlayNext" class="overlay-next hidden">
+    <div id="overlayNext" class="overlay-next hidden" role="status" aria-live="polite">
       <div id="nextTitle" class="next-title"></div>
       <div id="nextSub" class="next-sub"></div>
       <div id="nextHint" class="next-hint"></div>
+      <button id="btnNextStart" class="next-start focusable" type="button" disabled>▶  Guarda il prossimo</button>
     </div>
   </div>
 

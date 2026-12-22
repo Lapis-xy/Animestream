@@ -173,6 +173,8 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                     1 -> promptAvatarUrl()
                     2 -> {
                         AvatarStore.clear(activity)
+                        SyncManager.markDirty()
+                        SyncManager.requestSync()
                         refreshAvatarPreview()
                         activity.refreshAccountChip()
                         Toast.makeText(activity, "Immagine profilo rimossa", Toast.LENGTH_SHORT).show()
@@ -205,6 +207,8 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                 activity.lifecycleScope.launch {
                     val ok = AvatarStore.saveFromUrl(activity, url)
                     if (ok) {
+                        SyncManager.markDirty()
+                        SyncManager.requestSync()
                         refreshAvatarPreview()
                         activity.refreshAccountChip()
                         Toast.makeText(activity, "Immagine profilo aggiornata", Toast.LENGTH_SHORT).show()
@@ -339,7 +343,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
         dialog.setOnDismissListener { active = false }
         dialog.show()
         activity.lifecycleScope.launch {
-            val intervalMs = challenge.intervalSec.coerceIn(2, 15) * 1000L
+            var intervalMs = challenge.intervalSec.coerceIn(2, 15) * 1000L
             val deadline = System.currentTimeMillis() +
                 challenge.expiresInSec.coerceIn(30, 1800) * 1000L
             while (active && System.currentTimeMillis() < deadline) {
@@ -372,7 +376,8 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                         Toast.makeText(activity, "Login non riuscito: ${result.message}", Toast.LENGTH_LONG).show()
                         return@launch
                     }
-                    DeviceTokenResult.Pending, null -> Unit
+                    is DeviceTokenResult.Pending -> if (result.slowDown) intervalMs += 5_000L
+                    null -> Unit
                 }
             }
             if (active) {

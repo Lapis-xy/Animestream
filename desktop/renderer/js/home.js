@@ -43,14 +43,19 @@
           '<div class="hero-scrim-left"></div>' +
           '<div class="hero-scrim-bottom"></div>' +
           '<div class="hero-content">' +
+            '<div class="hero-kicker">SELEZIONE DEL MOMENTO</div>' +
             '<div id="heroTitle" class="hero-title">Caricamento…</div>' +
+            '<div id="heroGenres" class="hero-genres"></div>' +
             '<div id="heroPlot" class="hero-plot hidden"></div>' +
             '<div class="hero-actions">' +
-              '<button id="heroWatch" class="btn-watch focusable" type="button">Guarda ora <span>▶</span></button>' +
+              '<button id="heroWatch" class="btn-watch focusable" type="button"><span aria-hidden="true">▶</span> Guarda ora</button>' +
+              '<button id="heroAddToList" class="btn-hero-secondary focusable" type="button">＋ <span>Aggiungi alla lista</span></button>' +
               '<span id="heroRating" class="hero-rating hidden"></span>' +
               '<span id="heroMeta" class="hero-meta"></span>' +
             '</div>' +
           '</div>' +
+          '<button id="heroPrev" class="hero-arrow hero-prev focusable" type="button" aria-label="Titolo precedente">‹</button>' +
+          '<button id="heroNext" class="hero-arrow hero-next focusable" type="button" aria-label="Titolo successivo">›</button>' +
           '<div id="heroDots" class="hero-dots"></div>' +
         '</div>' +
         '<div id="homeContinue" class="home-section continue hidden">' +
@@ -125,6 +130,25 @@
     });
     heroWatch.addEventListener('focus', stopHeroTimer);
     heroWatch.addEventListener('blur', () => scheduleHeroTimer());
+    $('#heroAddToList').addEventListener('click', addHeroToList);
+    $('#heroPrev').addEventListener('click', () => moveHero(-1));
+    $('#heroNext').addEventListener('click', () => moveHero(1));
+    $('#heroImg').addEventListener('error', () => {
+      const item = heroItems[heroIndex];
+      const img = $('#heroImg');
+      if (item && item.bannerUrl && item.posterUrl && img.getAttribute('src') === item.bannerUrl) {
+        img.setAttribute('src', item.posterUrl);
+      } else if (img) {
+        img.removeAttribute('src');
+      }
+    });
+    $('#heroDots').addEventListener('click', (event) => {
+      const dot = event.target.closest('[data-hero-index]');
+      if (!dot) return;
+      heroIndex = Number(dot.getAttribute('data-hero-index')) || 0;
+      showHero();
+      scheduleHeroTimer();
+    });
 
     // Retry buttons for row errors.
     rowsHost.addEventListener('click', (e) => {
@@ -270,6 +294,9 @@
       st.removeAttribute('role');
       st.style.removeProperty('display');
     }
+    if (row.trackEl && row.items.length === 0) {
+      row.trackEl.innerHTML = Array.from({ length: 7 }, () => '<div class="poster-skeleton" aria-hidden="true"><div></div><span></span></div>').join('');
+    }
     row.def.load()
       .then((page) => {
         row.loading = false;
@@ -277,7 +304,9 @@
         row.items = list;
         for (const rec of list) AS.rememberRecord(rec);
         if (row.trackEl) {
-          row.trackEl.innerHTML = list.map((rec) => AS.cardHtml(rec)).join('');
+          row.trackEl.innerHTML = list.length
+            ? list.map((rec) => AS.cardHtml(rec)).join('')
+            : '<div class="row-empty">Non ci sono titoli da mostrare.</div>';
           row.trackEl.scrollLeft = 0;
           updateCarouselArrows(row.trackEl);
         }
@@ -292,6 +321,7 @@
       .catch((err) => {
         row.loading = false;
         const msg = AS.cleanError(err) || 'Errore di rete';
+        if (row.trackEl && row.items.length === 0) row.trackEl.innerHTML = '';
         if (row.statusEl) {
           row.statusEl.className = 'row-status section-status action focusable';
           row.statusEl.textContent = '⚠ ' + msg + ' — premi Invio per riprovare';
@@ -343,6 +373,12 @@
     if (!item) return;
     const title = $('#heroTitle');
     if (title) title.textContent = item.title || 'Sconosciuto';
+    const genres = $('#heroGenres');
+    if (genres) {
+      const tags = Array.isArray(item.genres) ? item.genres.slice(0, 3) : [];
+      genres.innerHTML = tags.map((genre) => '<span>' + esc(genre) + '</span>').join('');
+      genres.classList.toggle('hidden', tags.length === 0);
+    }
     const score = String(item.score || '').trim();
     const rating = $('#heroRating');
     if (rating) {
@@ -355,6 +391,7 @@
     }
     const meta = $('#heroMeta');
     if (meta) meta.textContent = AS.metaLine(item);
+    updateHeroListButton(item);
     const plot = $('#heroPlot');
     if (plot) {
       if (String(item.plot || '').trim()) {
@@ -391,9 +428,43 @@
     }
     let html = '';
     for (let i = 0; i < heroItems.length; i++) {
-      html += '<span' + (i === heroIndex ? ' class="active"' : '') + '></span>';
+      html += '<button class="hero-dot focusable' + (i === heroIndex ? ' active' : '') +
+        '" type="button" data-hero-index="' + i + '" aria-label="Vai al titolo ' + (i + 1) +
+        '" aria-current="' + (i === heroIndex ? 'true' : 'false') + '"></button>';
     }
     dots.innerHTML = html;
+  }
+
+  function updateHeroListButton(item) {
+    const button = $('#heroAddToList');
+    if (!button || !item) return;
+    const saved = AS.state.watch && Array.isArray(AS.state.watch.savedAnime)
+      ? AS.state.watch.savedAnime.find((entry) => Number(entry.animeId) === Number(item.id))
+      : null;
+    button.innerHTML = saved
+      ? '✓ <span>Gestisci in lista</span>'
+      : '＋ <span>Aggiungi alla lista</span>';
+    button.classList.toggle('in-list', !!saved);
+  }
+
+  async function addHeroToList() {
+    const item = heroItems[heroIndex];
+    if (!item) return;
+    const saved = AS.state.watch && Array.isArray(AS.state.watch.savedAnime)
+      ? AS.state.watch.savedAnime.find((entry) => Number(entry.animeId) === Number(item.id))
+      : null;
+    if (saved) {
+      AS.showTab('list');
+      return;
+    }
+    try {
+      AS.applyWatch(await api.setAnimeStatus(item, 'plan'));
+      updateHeroListButton(item);
+      api.requestSync();
+      AS.toast('Aggiunto a «La mia lista»');
+    } catch (error) {
+      AS.toast('Impossibile aggiungere alla lista: ' + (AS.cleanError(error) || 'errore di rete'));
+    }
   }
 
   function moveHero(delta) {
@@ -496,6 +567,9 @@
       return;
     }
     if (!AS.player) return;
+    const saved = (AS.state.watch && Array.isArray(AS.state.watch.savedAnime) ? AS.state.watch.savedAnime : [])
+      .find((item) => Number(item.animeId) === Number(entry.animeId));
+    const record = AS.records.get(Number(entry.animeId)) || (saved && saved.record) || null;
     AS.player.open(
       {
         stream,
@@ -508,7 +582,9 @@
         episodeNumber: entry.episodeNumber,
         language: entry.language,
         positionMs: entry.positionMs,
-        malId: entry.malId || 0,
+        malId: entry.malId || (record && record.malId) || 0,
+        episodeCount: record ? record.episodeCount : 0,
+        record,
       },
       { fromDetail: false }
     );
@@ -522,6 +598,7 @@
     onShown() {
       if (!built) build();
       refreshContinue();
+      updateHeroListButton(heroItems[heroIndex]);
       if (!loadedOnce) {
         loadedOnce = true;
         for (const row of rows) loadRow(row);

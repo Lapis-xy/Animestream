@@ -46,7 +46,7 @@ data class DeviceCodeChallenge(
 
 sealed class DeviceTokenResult {
     data class Authorized(val session: AuthSession) : DeviceTokenResult()
-    object Pending : DeviceTokenResult()
+    data class Pending(val slowDown: Boolean = false) : DeviceTokenResult()
     data class Failed(val message: String) : DeviceTokenResult()
 }
 
@@ -82,6 +82,8 @@ data class SyncPayload(
     val nicknameUpdatedAtMs: Long = 0L,
     val savedAnime: List<SavedAnimeEntry> = emptyList(),
     val removedContinue: List<RemovedContinueEntry> = emptyList(),
+    val avatarData: String = "",
+    val avatarUpdatedAtMs: Long = 0L,
 )
 
 internal fun SyncPayload.toJson(): JSONObject = JSONObject().apply {
@@ -89,6 +91,8 @@ internal fun SyncPayload.toJson(): JSONObject = JSONObject().apply {
     put("updatedAtMs", updatedAtMs)
     if (nickname.isNotBlank()) put("nickname", nickname)
     if (nicknameUpdatedAtMs > 0L) put("nicknameUpdatedAtMs", nicknameUpdatedAtMs)
+    if (avatarData.isNotBlank()) put("avatarData", avatarData)
+    if (avatarUpdatedAtMs > 0L) put("avatarUpdatedAtMs", avatarUpdatedAtMs)
     put("continueEntries", JSONArray().apply { for (e in continueEntries) put(e.toJsonObject()) })
     if (removedContinue.isNotEmpty()) {
         put("removedContinue", JSONArray().apply { for (e in removedContinue) put(e.toJsonObject()) })
@@ -158,6 +162,8 @@ internal fun syncPayloadFromJson(o: JSONObject): SyncPayload {
         nicknameUpdatedAtMs = o.optLong("nicknameUpdatedAtMs", 0L),
         savedAnime = saved,
         removedContinue = removed,
+        avatarData = o.optString("avatarData"),
+        avatarUpdatedAtMs = o.optLong("avatarUpdatedAtMs", 0L),
     )
 }
 
@@ -324,6 +330,16 @@ object SyncMergePolicy {
             .sortedWith(compareByDescending<SavedAnimeEntry> { it.updatedAtMs }.thenBy { it.animeId })
             .take(MAX_SAVED_ANIME)
 
+        val (avatarData, avatarUpdatedAtMs) = when {
+            local.avatarUpdatedAtMs > remote.avatarUpdatedAtMs ->
+                local.avatarData to local.avatarUpdatedAtMs
+            remote.avatarUpdatedAtMs > local.avatarUpdatedAtMs ->
+                remote.avatarData to remote.avatarUpdatedAtMs
+            local.avatarData >= remote.avatarData ->
+                local.avatarData to local.avatarUpdatedAtMs
+            else -> remote.avatarData to remote.avatarUpdatedAtMs
+        }
+
         return SyncPayload(
             version = maxOf(local.version, remote.version),
             continueEntries = continueEntries,
@@ -334,6 +350,8 @@ object SyncMergePolicy {
             nicknameUpdatedAtMs = nickAt,
             savedAnime = savedAnime,
             removedContinue = removedContinue,
+            avatarData = avatarData,
+            avatarUpdatedAtMs = avatarUpdatedAtMs,
         )
     }
 

@@ -12,8 +12,9 @@
     "test": "node --test src/api.test.js src/store.test.js src/episodeCache.test.js src/aniskip.test.js src/sync.test.js",
     "test:live": "node --test src/live.test.js",
     "test:e2e": "node scripts/e2e.mjs",
-    "dist:dir": "electron-builder --win dir",
-    "dist:zip": "node scripts/zip-dist.js"
+    "dist:dir": "node scripts/build-windows.js dir",
+    "dist:zip": "node scripts/zip-dist.js",
+    "dist:installer": "node scripts/build-windows.js nsis"
   },
   "devDependencies": {
     "electron": "45.8.2",
@@ -26,6 +27,12 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "extraResources": [
+      {
+        "from": "build/google-drive-client-secret.txt",
+        "to": "google-drive-client-secret.txt"
+      }
+    ],
     "files": [
       "src/main.js",
       "src/preload.js",
@@ -44,6 +51,14 @@
         "dir"
       ],
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AnimeStream"
     }
   }
 }

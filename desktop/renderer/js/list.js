@@ -24,18 +24,28 @@
     const view = $('#view-list');
     if (!view) return;
     view.innerHTML =
-      '<div class="list-header">' +
-        '<div class="list-title">La mia lista</div>' +
-        '<div id="listHint" class="list-header-hint"></div>' +
-      '</div>' +
-      '<div id="listTabs">' +
-        '<button id="tabContinue" class="chip focusable selected" type="button">Continua</button>' +
-        '<button id="tabPlan" class="chip focusable" type="button">Da vedere</button>' +
-        '<button id="tabWatching" class="chip focusable" type="button">In visione</button>' +
-        '<button id="tabCompleted" class="chip focusable" type="button">Completati</button>' +
+      '<div class="library-header">' +
+        '<div><div class="library-eyebrow">ANIMESTREAM · LA TUA RACCOLTA</div>' +
+          '<h1 class="list-title">La mia lista</h1><div id="listSummary" class="library-summary"></div></div>' +
         '<button id="btnListRemoveMode" class="btn btn-ghost focusable hidden" type="button">Rimuovi</button>' +
       '</div>' +
-      '<div id="listScroll">' +
+      '<div id="libraryStats" class="library-stats">' +
+        '<button class="library-stat focusable active" type="button" data-list-tab="continue"><span>Riprendi</span><svg class="library-stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /><path d="M12 7v5l3 2" /><path d="M16 3h5v5" /></svg><strong id="statContinue">0</strong><small>episodi in sospeso</small></button>' +
+        '<button class="library-stat focusable" type="button" data-list-tab="watching"><span>In visione</span><svg class="library-stat-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M8 22h8M12 19v3M8 10l3 2-3 2" /></svg><strong id="statWatching">0</strong><small>anime attivi</small></button>' +
+        '<button class="library-stat focusable" type="button" data-list-tab="plan"><span>Da vedere</span><svg class="library-stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg><strong id="statPlan">0</strong><small>nella tua lista</small></button>' +
+        '<button class="library-stat focusable" type="button" data-list-tab="completed"><span>Conclusi</span><svg class="library-stat-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM12 13v4M8 21h8M12 17a7 7 0 0 1-7 4M16 6h4v2a4 4 0 0 1-4 4M8 6H4v2a4 4 0 0 0 4 4" /></svg><strong id="statCompleted">0</strong><small>anime completati</small></button>' +
+      '</div>' +
+      '<div class="library-section-head"><div><span class="library-section-kicker">LA TUA SELEZIONE</span>' +
+        '<h2 id="listSectionTitle">Riprendi la visione</h2></div><div id="listHint"></div></div>' +
+      '<div id="listTabs" class="library-tabs">' +
+        '<button id="tabContinue" class="chip focusable selected" type="button" aria-pressed="true">Continua</button>' +
+        '<button id="tabWatching" class="chip focusable" type="button" aria-pressed="false">In visione</button>' +
+        '<button id="tabPlan" class="chip focusable" type="button" aria-pressed="false">Da vedere</button>' +
+        '<button id="tabCompleted" class="chip focusable" type="button" aria-pressed="false">Conclusi</button>' +
+      '</div>' +
+      '<div id="listScroll" class="library-scroll">' +
+        '<div id="listFeaturedWrap"></div>' +
+        '<div id="listMoreHeading" class="library-subheading hidden"><span>Altri episodi da riprendere</span><span></span></div>' +
         '<div id="listGrid" class="cont-grid"></div>' +
         '<div id="animeGrid" class="hidden"></div>' +
         '<div id="listEmpty" class="hidden"></div>' +
@@ -43,11 +53,13 @@
 
     for (const key of Object.keys(TAB_IDS)) {
       $(TAB_IDS[key]).addEventListener('click', () => {
-        currentTab = key;
-        if (key !== 'continue') continueRemoveMode = false;
-        refresh();
+        selectTab(key);
       });
     }
+    $('#libraryStats').addEventListener('click', (event) => {
+      const stat = event.target.closest('.library-stat');
+      if (stat) selectTab(stat.getAttribute('data-list-tab'));
+    });
 
     $('#btnListRemoveMode').addEventListener('click', () => {
       const cont = currentContinue();
@@ -74,6 +86,21 @@
         if (entry) removeEntry(entry);
         return;
       }
+      const featureResume = e.target.closest('.feature-resume');
+      if (featureResume) {
+        const entry = findContinue(Number(featureResume.getAttribute('data-episode-id')));
+        if (entry) AS.home.resumeEntry(entry);
+        return;
+      }
+      const featureRemove = e.target.closest('.feature-remove');
+      if (featureRemove) {
+        const entry = findContinue(Number(featureRemove.getAttribute('data-episode-id')));
+        if (entry) {
+          if (continueRemoveMode) removeEntry(entry);
+          else openContinueMenu(entry);
+        }
+        return;
+      }
       const cont = e.target.closest('.cont-card');
       if (cont) {
         e.preventDefault();
@@ -91,6 +118,13 @@
     });
 
     scroller.addEventListener('contextmenu', (e) => {
+      const feature = e.target.closest('.library-featured');
+      if (feature) {
+        e.preventDefault();
+        const entry = findContinue(Number(feature.getAttribute('data-episode-id')));
+        if (entry) openContinueMenu(entry);
+        return;
+      }
       const cont = e.target.closest('.cont-card');
       if (cont) {
         e.preventDefault();
@@ -140,7 +174,13 @@
     view.addEventListener('keydown', (e) => {
       if (e.key !== 'Delete' && e.key !== 'ContextMenu') return;
       const active = e.target;
-      if (active && active.classList && active.classList.contains('cont-card')) {
+      const feature = active && active.closest && active.closest('.library-featured');
+      if (feature) {
+        e.preventDefault();
+        e.stopPropagation();
+        const entry = findContinue(Number(feature.getAttribute('data-episode-id')));
+        if (entry) openContinueMenu(entry);
+      } else if (active && active.classList && active.classList.contains('cont-card')) {
         e.preventDefault();
         e.stopPropagation();
         const entry = findContinue(Number(active.getAttribute('data-episode-id')));
@@ -172,6 +212,38 @@
     return currentContinue().find((e) => Number(e.episodeId) === Number(episodeId)) || null;
   }
 
+  function selectTab(key) {
+    if (!TAB_IDS[key]) return;
+    currentTab = key;
+    if (key !== 'continue') continueRemoveMode = false;
+    refresh();
+  }
+
+  function featuredContinueHtml(entry) {
+    const percent = entry.durationMs > 0
+      ? Math.max(0, Math.min(100, (entry.positionMs / entry.durationMs) * 100))
+      : 0;
+    const remaining = AS.remainingLabel(entry.positionMs, entry.durationMs);
+    const episode = String(entry.episodeNumber || '').trim();
+    const language = AS.langLabel(entry.language);
+    return '<section class="library-featured' + (continueRemoveMode ? ' remove-mode' : '') +
+      '" data-episode-id="' + esc(entry.episodeId) + '" aria-label="Riprendi ' + esc(entry.title) + '">' +
+      '<div class="library-featured-art">' + AS.imgHtml(entry.posterUrl, entry.title) + '</div>' +
+      '<div class="library-featured-copy"><span class="feature-kicker"><i></i>' +
+        (continueRemoveMode ? 'GESTIONE RAPIDA' : 'CONTINUA A GUARDARE') + '</span>' +
+        '<h3>' + esc(entry.title) + '</h3><p class="feature-episode">' +
+        'Episodio ' + esc(episode || '?') + (language ? ' <span>·</span> ' + esc(language) : '') + '</p>' +
+        '<div class="feature-progress-track"><span style="width:' + percent.toFixed(1) + '%"></span></div>' +
+        '<div class="feature-progress-meta"><span>' + esc(AS.continueTime(entry.positionMs, entry.durationMs)) +
+        '</span>' + (remaining ? '<span>' + esc(remaining) + '</span>' : '') + '</div>' +
+        '<div class="feature-actions"><button class="feature-resume focusable" type="button" data-episode-id="' +
+        esc(entry.episodeId) + '">' + (continueRemoveMode ? 'Riprendi comunque' : '▶  Riprendi episodio') +
+        '</button><button class="feature-remove focusable" type="button" data-episode-id="' + esc(entry.episodeId) +
+        '">' + (continueRemoveMode ? 'Rimuovi episodio' : 'Gestisci') + '</button></div>' +
+      '</div><div class="feature-index">01 <span>/</span> ' + String(currentContinue().length).padStart(2, '0') + '</div>' +
+      '</section>';
+  }
+
   function updateColumns() {
     const scroller = $('#listScroll');
     if (!scroller) return;
@@ -196,13 +268,31 @@
     const tPlan = $('#tabPlan');
     const tWatch = $('#tabWatching');
     const tComp = $('#tabCompleted');
-    tCont.textContent = 'Continua (' + cont.length + ')';
-    tPlan.textContent = 'Da vedere (' + plan.length + ')';
-    tWatch.textContent = 'In visione (' + watching.length + ')';
-    tComp.textContent = 'Completati (' + completed.length + ')';
+    tCont.textContent = 'Continua';
+    tPlan.textContent = 'Da vedere';
+    tWatch.textContent = 'In visione';
+    tComp.textContent = 'Conclusi';
+    $('#statContinue').textContent = String(cont.length).padStart(2, '0');
+    $('#statWatching').textContent = String(watching.length).padStart(2, '0');
+    $('#statPlan').textContent = String(plan.length).padStart(2, '0');
+    $('#statCompleted').textContent = String(completed.length).padStart(2, '0');
+    $('#listSummary').textContent = cont.length
+      ? cont.length + ' episodi da riprendere · ' + watching.length + ' anime in visione'
+      : watching.length + ' anime in visione · ' + completed.length + ' anime conclusi';
+    $('#listSectionTitle').textContent = ({
+      continue: 'Riprendi la visione',
+      watching: 'I tuoi anime in corso',
+      plan: 'La prossima maratona',
+      completed: 'La collezione completata',
+    })[currentTab];
     for (const key of Object.keys(TAB_IDS)) {
       const el = $(TAB_IDS[key]);
-      if (el) el.classList.toggle('selected', key === currentTab);
+      if (el) {
+        el.classList.toggle('selected', key === currentTab);
+        el.setAttribute('aria-pressed', key === currentTab ? 'true' : 'false');
+      }
+      const stat = $('#libraryStats [data-list-tab="' + key + '"]');
+      if (stat) stat.classList.toggle('active', key === currentTab);
     }
 
     const active = document.activeElement;
@@ -214,6 +304,7 @@
     }
 
     const contGrid = $('#listGrid');
+    const featuredWrap = $('#listFeaturedWrap');
     const animeGrid = $('#animeGrid');
     const empty = $('#listEmpty');
     const removeBtn = $('#btnListRemoveMode');
@@ -223,13 +314,17 @@
       if (cont.length === 0) continueRemoveMode = false;
       contGrid.classList.remove('hidden');
       animeGrid.classList.add('hidden');
+      featuredWrap.innerHTML = cont.length ? featuredContinueHtml(cont[0]) : '';
+      $('#listMoreHeading').classList.toggle('hidden', cont.length <= 1);
+      $('#listMoreHeading span:last-child').textContent = cont.length > 1 ? String(cont.length - 1) + ' episodi' : '';
       removeBtn.classList.toggle('hidden', cont.length === 0);
       removeBtn.classList.toggle('selected', continueRemoveMode);
       removeBtn.textContent = continueRemoveMode ? 'Fine' : 'Rimuovi';
       hint.textContent = continueRemoveMode
         ? 'OK: rimuovi subito  ·  premi «Fine» per uscire'
         : 'OK: riprendi  ·  «Rimuovi» o tieni premuto OK per eliminare';
-      contGrid.innerHTML = cont
+      contGrid.classList.toggle('hidden', cont.length <= 1);
+      contGrid.innerHTML = cont.slice(1)
         .map((entry) => {
           let html = AS.continueCardHtml(entry);
           if (continueRemoveMode) {
@@ -240,23 +335,29 @@
         })
         .join('');
       empty.classList.toggle('hidden', cont.length > 0);
-      empty.textContent = 'Non hai ancora episodi da riprendere.\nApri un anime dalla Home e inizia a guardare.';
+      empty.innerHTML = cont.length ? '' :
+        '<div class="library-empty-mark">✦</div><h3>La prossima visione ti aspetta</h3>' +
+        '<p>Quando metti in pausa un episodio, lo ritroverai qui con i tuoi progressi.</p>' +
+        '<button class="btn btn-primary focusable" type="button" data-open-search>Esplora gli anime</button>';
     } else {
+      featuredWrap.innerHTML = '';
       removeBtn.classList.add('hidden');
       contGrid.classList.add('hidden');
       animeGrid.classList.remove('hidden');
       hint.textContent = 'OK: apri scheda  ·  tieni premuto OK: sposta o rimuovi';
       const list = currentTab === 'plan' ? plan : currentTab === 'watching' ? watching : completed;
       for (const rec of list) AS.rememberRecord(rec);
-      animeGrid.innerHTML = list.map((rec) => AS.cardHtml(rec)).join('');
+      animeGrid.innerHTML = list.map((rec) => AS.cardHtml(rec, { listStatus: currentTab })).join('');
       empty.classList.toggle('hidden', list.length > 0);
-      empty.textContent =
-        currentTab === 'plan'
-          ? 'Nessun anime in «Da vedere».\nApri una scheda anime e premi «+ Da vedere».'
-          : currentTab === 'watching'
-            ? 'Nessun anime in «In visione».\nSposta un anime qui dalla scheda o tenendo premuto OK.'
-            : 'Nessun anime in «Completati».\nSegna le serie finite dalla scheda anime.';
+      empty.innerHTML = list.length ? '' :
+        '<div class="library-empty-mark">' + (currentTab === 'completed' ? '✧' : '＋') + '</div>' +
+        '<h3>' + (currentTab === 'plan' ? 'Fai spazio alle nuove storie' : currentTab === 'watching' ? 'Ancora nessuna maratona attiva' : 'La tua collezione inizia da qui') + '</h3>' +
+        '<p>' + (currentTab === 'completed' ? 'Gli anime che hai finito appariranno qui.' : 'Aggiungi un anime alla lista e lo ritroverai sempre qui.') + '</p>' +
+        '<button class="btn btn-primary focusable" type="button" data-open-search>Scopri un anime</button>';
     }
+
+    const explore = empty.querySelector('[data-open-search]');
+    if (explore) explore.addEventListener('click', () => AS.showTab('search'));
 
     if (keepCard !== null) {
       const again = contGrid.querySelector('.cont-card[data-episode-id="' + keepCard + '"]');
@@ -272,6 +373,11 @@
         return;
       }
       if (AS.state.view === 'list') AS.focusDefaultForView('list');
+    }
+
+    if (AS.state.view === 'list' && active && active.classList &&
+      active.classList.contains('library-stat') && AS.isVisible(active)) {
+      AS.focusElement($('#libraryStats [data-list-tab="' + active.getAttribute('data-list-tab') + '"]'));
     }
   }
 
@@ -332,6 +438,10 @@
   }
 
   function focusInitial() {
+    if (currentTab === 'continue' && currentContinue().length > 0) {
+      const resume = $('#listFeaturedWrap .feature-resume');
+      if (resume) return AS.focusElement(resume);
+    }
     const el = $(TAB_IDS[currentTab]);
     if (el) return AS.focusElement(el);
     return false;

@@ -76,7 +76,8 @@ class GoogleDriveSyncBackend(
             DeviceCodeChallenge(
                 deviceCode = deviceCode,
                 userCode = o.optString("user_code"),
-                verificationUrl = o.optString("verification_url")
+                verificationUrl = o.optString("verification_uri_complete")
+                    .ifBlank { o.optString("verification_url") }
                     .ifBlank { o.optString("verification_uri") }
                     .ifBlank { DEFAULT_VERIFICATION_URL },
                 expiresInSec = o.optInt("expires_in", 1800),
@@ -122,7 +123,8 @@ class GoogleDriveSyncBackend(
                 )
             } else {
                 when (val error = oauthErrorCode(body)) {
-                    "authorization_pending", "slow_down" -> DeviceTokenResult.Pending
+                    "authorization_pending" -> DeviceTokenResult.Pending()
+                    "slow_down" -> DeviceTokenResult.Pending(slowDown = true)
                     "access_denied" -> DeviceTokenResult.Failed("Accesso negato")
                     "expired_token" -> DeviceTokenResult.Failed("Codice scaduto, riprova")
                     else -> DeviceTokenResult.Failed("Login Google non riuscito: ${oauthError(response.code, body, error)}")

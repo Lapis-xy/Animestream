@@ -16,6 +16,7 @@ const MAX_WATCHED = 3000;
 const MAX_SAVED_ANIME = 500;
 const QUALITIES = ['auto', '1080', '720', '480'];
 const SKIP_MODES = ['off', 'button', 'auto'];
+const AUTO_NEXT_TIMINGS = ['ending-start', 'ending-end'];
 const LIST_STATUSES = ['plan', 'watching', 'completed', 'removed'];
 
 const ListStatus = {
@@ -44,6 +45,9 @@ function emptyState() {
     watched: [],
     savedAnime: [],
     defaultQuality: 'auto',
+    volumeBoostEnabled: false,
+    autoPlayNext: false,
+    autoNextTiming: 'ending-end',
     skipMode: 'button',
     skipIncludeEd: false,
     skipIncludeRecap: true,
@@ -142,6 +146,9 @@ function init(dir, opts = {}) {
         ? raw.savedAnime.map(normalizeSaved).filter(Boolean)
         : [],
       defaultQuality: QUALITIES.includes(raw.defaultQuality) ? raw.defaultQuality : 'auto',
+      volumeBoostEnabled: raw.volumeBoostEnabled === true,
+      autoPlayNext: raw.autoPlayNext === true,
+      autoNextTiming: AUTO_NEXT_TIMINGS.includes(raw.autoNextTiming) ? raw.autoNextTiming : 'ending-end',
       skipMode: SKIP_MODES.includes(raw.skipMode) ? raw.skipMode : 'button',
       skipIncludeEd: raw.skipIncludeEd === true,
       skipIncludeRecap: raw.skipIncludeRecap !== false,
@@ -149,6 +156,14 @@ function init(dir, opts = {}) {
     };
   } catch (e) {
     state = emptyState();
+  }
+  const collapsed = collapseContinueEntries(state.continue);
+  if (collapsed.removed.length > 0) {
+    const removedAt = Math.max(Date.now(), ...collapsed.removed.map((entry) => entry.updatedAt + 1));
+    state.continue = collapsed.entries;
+    addRemovalTombstones(collapsed.removed, removedAt);
+    state.updatedAt = Math.max(state.updatedAt, removedAt);
+    persist();
   }
 }
 
@@ -177,6 +192,38 @@ function markChanged() {
 
 function sortedContinue() {
   return [...state.continue].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.episodeId || 0) - (a.episodeId || 0));
+}
+
+function collapseContinueEntries(entries) {
+  const sorted = [...entries].sort((a, b) =>
+    (b.updatedAt || 0) - (a.updatedAt || 0) || (b.episodeId || 0) - (a.episodeId || 0)
+  );
+  const episodeIds = new Set();
+  const animeIds = new Set();
+  const kept = [];
+  const removed = [];
+  for (const entry of sorted) {
+    if (episodeIds.has(entry.episodeId)) continue;
+    episodeIds.add(entry.episodeId);
+    if (entry.animeId > 0 && animeIds.has(entry.animeId)) {
+      removed.push(entry);
+      continue;
+    }
+    if (entry.animeId > 0) animeIds.add(entry.animeId);
+    kept.push(entry);
+  }
+  return { entries: kept.slice(0, MAX_CONTINUE), removed };
+}
+
+function addRemovalTombstones(entries, removedAtMs) {
+  const timestamps = new Map(state.removedContinue.map((entry) => [entry.episodeId, entry.removedAtMs]));
+  for (const entry of entries) {
+    timestamps.set(entry.episodeId, Math.max(removedAtMs, timestamps.get(entry.episodeId) || 0));
+  }
+  state.removedContinue = [...timestamps]
+    .map(([episodeId, removedAt]) => ({ episodeId, removedAtMs: removedAt }))
+    .sort((a, b) => b.removedAtMs - a.removedAtMs || b.episodeId - a.episodeId)
+    .slice(0, MAX_REMOVED_CONTINUE);
 }
 
 function sortedRemoved() {
@@ -210,6 +257,9 @@ function snapshot() {
     continue: continueEntries,
     watched: [...state.watched],
     defaultQuality: state.defaultQuality,
+    volumeBoostEnabled: state.volumeBoostEnabled,
+    autoPlayNext: state.autoPlayNext,
+    autoNextTiming: state.autoNextTiming,
     skipMode: state.skipMode,
     skipIncludeEd: state.skipIncludeEd,
     skipIncludeRecap: state.skipIncludeRecap,
@@ -222,7 +272,34 @@ function saveProgress(entry) {
   const clean = normalizeContinue(entry);
   if (!clean) return snapshot();
   if (!(clean.updatedAt > 0)) clean.updatedAt = Date.now();
-  state.continue = [clean, ...state.continue.filter((e) => e.episodeId !== clean.episodeId)].slice(0, MAX_CONTINUE);
+  const replaced = state.continue.filter((e) =>
+    e.episodeId !== clean.episodeId && clean.animeId > 0 && e.animeId === clean.animeId
+  );
+  const replacedIds = new Set(replaced.map((e) => e.episodeId));
+  state.continue = [
+    clean,
+    ...state.continue.filter((e) => e.episodeId !== clean.episodeId && !replacedIds.has(e.episodeId)),
+  ].slice(0, MAX_CONTINUE);
+  if (replaced.length > 0) {
+    const removedAt = Math.max(Date.now(), clean.updatedAt, ...replaced.map((e) => e.updatedAt + 1));
+    addRemovalTombstones(replaced, removedAt);
+  }
+  if (clean.animeId > 0) {
+    const existing = state.savedAnime.find((saved) => saved.animeId === clean.animeId);
+    const existingRecord = existing && existing.recordJson ? parseRecordJson(existing.recordJson) : null;
+    const record = normalizeRecord(entry && entry.record && Number(entry.record.id) === clean.animeId
+      ? entry.record
+      : existingRecord || {
+        id: clean.animeId,
+        slug: clean.slug,
+        title: clean.title,
+        posterUrl: clean.posterUrl,
+      });
+    state.savedAnime = [
+      { animeId: clean.animeId, recordJson: JSON.stringify(record), status: ListStatus.WATCHING, updatedAtMs: Date.now() },
+      ...state.savedAnime.filter((saved) => saved.animeId !== clean.animeId),
+    ].slice(0, MAX_SAVED_ANIME);
+  }
   const kept = state.removedContinue.filter(
     (r) => r.episodeId !== clean.episodeId || r.removedAtMs > clean.updatedAt
   );
@@ -280,6 +357,26 @@ function setDefaultQuality(quality) {
     state.defaultQuality = quality;
     persist();
   }
+  return snapshot();
+}
+
+function setAutoPlayNext(enabled) {
+  state.autoPlayNext = !!enabled;
+  persist();
+  return snapshot();
+}
+
+function setAutoNextTiming(timing) {
+  if (AUTO_NEXT_TIMINGS.includes(timing)) {
+    state.autoNextTiming = timing;
+    persist();
+  }
+  return snapshot();
+}
+
+function setVolumeBoostEnabled(enabled) {
+  state.volumeBoostEnabled = !!enabled;
+  persist();
   return snapshot();
 }
 
@@ -342,20 +439,32 @@ function applyMerged(payload) {
   const removedMap = new Map();
   for (const r of removedList) removedMap.set(r.episodeId, r.removedAtMs);
 
+  const candidates = (Array.isArray(p.continueEntries) ? p.continueEntries : [])
+    .map(normalizeContinue)
+    .filter(Boolean)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.episodeId || 0) - (a.episodeId || 0));
   const seenContinue = new Set();
-  const filteredContinue = [];
-  for (const raw of Array.isArray(p.continueEntries) ? p.continueEntries : []) {
-    const e = normalizeContinue(raw);
-    if (!e || seenContinue.has(e.episodeId)) continue;
-    seenContinue.add(e.episodeId);
-    const removedAt = removedMap.has(e.episodeId) ? removedMap.get(e.episodeId) : -Infinity;
-    if (removedAt < e.updatedAt) filteredContinue.push(e);
-    if (filteredContinue.length >= MAX_CONTINUE) break;
+  const eligibleContinue = [];
+  for (const entry of candidates) {
+    if (seenContinue.has(entry.episodeId)) continue;
+    seenContinue.add(entry.episodeId);
+    const removedAt = removedMap.has(entry.episodeId) ? removedMap.get(entry.episodeId) : -Infinity;
+    if (removedAt < entry.updatedAt) eligibleContinue.push(entry);
+  }
+  const collapsed = collapseContinueEntries(eligibleContinue);
+  const filteredContinue = collapsed.entries;
+  const collapseTimestamp = collapsed.removed.length > 0
+    ? Math.max(Date.now(), ...collapsed.removed.map((entry) => entry.updatedAt + 1))
+    : 0;
+  for (const entry of collapsed.removed) {
+    const previous = removedMap.get(entry.episodeId) || 0;
+    removedMap.set(entry.episodeId, Math.max(previous, collapseTimestamp));
   }
 
   const seenRemoved = new Set();
   const removedContinue = [];
-  for (const r of removedList) {
+  for (const r of [...removedMap].map(([episodeId, removedAtMs]) => ({ episodeId, removedAtMs }))
+    .sort((a, b) => b.removedAtMs - a.removedAtMs || b.episodeId - a.episodeId)) {
     if (seenRemoved.has(r.episodeId)) continue;
     seenRemoved.add(r.episodeId);
     removedContinue.push(r);
@@ -383,7 +492,7 @@ function applyMerged(payload) {
   state.removedContinue = removedContinue;
   state.watched = watched;
   if (savedAnime.length > 0) state.savedAnime = savedAnime;
-  state.updatedAt = Math.max(state.updatedAt || 0, num(p.updatedAtMs));
+  state.updatedAt = Math.max(state.updatedAt || 0, num(p.updatedAtMs), collapseTimestamp);
   persist();
   return snapshot();
 }
@@ -398,6 +507,9 @@ module.exports = {
   markCompleted,
   clearAll,
   setDefaultQuality,
+  setAutoPlayNext,
+  setAutoNextTiming,
+  setVolumeBoostEnabled,
   setSkipMode,
   setSkipIncludeEd,
   setSkipIncludeRecap,

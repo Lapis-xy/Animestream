@@ -75,7 +75,7 @@ class HttpCloudSyncBackend(
                         )
                     }
                 }
-                202, 428 -> DeviceTokenResult.Pending
+                202, 428 -> DeviceTokenResult.Pending()
                 else -> DeviceTokenResult.Failed("Login HTTP ${response.code}")
             }
         }

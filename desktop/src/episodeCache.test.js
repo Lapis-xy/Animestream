@@ -1,6 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EpisodeCachePolicy } = require('./episodeCache');
+const { EpisodeCachePolicy, EpisodeSequence } = require('./episodeCache');
+
+test('next episode returns the selected playable track with language fallback', () => {
+  const current = { id: 10, videos: [{ id: 101, language: 'ita' }] };
+  const next = { id: 11, number: '2', videos: [{ id: 102, language: 'jpn' }] };
+
+  assert.deepEqual(EpisodeSequence.nextAfter([current, next], current.id, 'ita'), {
+    episode: next,
+    track: next.videos[0],
+  });
+});
 
 test('episode cache computes the next unloaded block', () => {
   const entry = {

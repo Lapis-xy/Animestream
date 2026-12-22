@@ -13,6 +13,8 @@ test('AniSkip parses supported interval types', () => {
   }));
   assert.equal(intervals.length, 2);
   assert.equal(intervals[0].type, 'op');
+  assert.equal(intervals[0].startMs, 1000);
+  assert.equal(intervals[0].endMs, 85000);
   assert.equal(aniskip.findActiveInterval(intervals, 2000), intervals[0]);
 });
 

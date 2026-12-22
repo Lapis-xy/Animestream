@@ -37,7 +37,7 @@ class HttpCloudSyncBackendTest {
             assertEquals("/api/device/code", codeRequest.path)
 
             server.enqueue(MockResponse().setResponseCode(202))
-            assertEquals(DeviceTokenResult.Pending, backend.pollDeviceToken("dev-1"))
+            assertEquals(DeviceTokenResult.Pending(), backend.pollDeviceToken("dev-1"))
             server.takeRequest() // pending poll
 
             server.enqueue(

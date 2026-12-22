@@ -178,6 +178,10 @@ try {
   check('detail opens with episodes', detailReady && /jujutsu/i.test(detailTitle), `${detailTitle} · eps=${await evaluate(`document.querySelectorAll('#epGrid .ep').length`)}`);
   check('detail has a visible back button', await evaluate(`!!document.querySelector('#detailBack') && document.querySelector('#detailBack').textContent.includes('Indietro')`));
   check('edition chips shown for a DUB+SUB anime', await evaluate(`!document.querySelector('#detailChipDub').classList.contains('hidden') && !document.querySelector('#detailChipSub').classList.contains('hidden') && document.querySelector('#detailChipDub').classList.contains('selected') && document.querySelector('#detailChipDub').getAttribute('aria-pressed') === 'true'`));
+  check('episode filters and number search are available', await evaluate(`document.querySelectorAll('#episodeFilters [data-episode-filter]').length === 3 && !!document.querySelector('#episodeSearch')`));
+  await evaluate(`(function(){var i=document.querySelector('#episodeSearch');i.value='1';i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  check('episode search filters by number while typing', await evaluate(`document.querySelectorAll('#epGrid .ep').length > 0 && Array.from(document.querySelectorAll('#epGrid .ep-num')).every(e => e.textContent.includes('1'))`));
+  await evaluate(`(function(){var i=document.querySelector('#episodeSearch');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   await shot('e2e-03-detail.png');
 
   await clickSelector('#detailChipSub');
@@ -195,9 +199,30 @@ try {
   check('preferred quality focused first', await evaluate(`document.activeElement && document.activeElement.textContent`), await evaluate(`(document.activeElement && document.activeElement.textContent) || ''`));
   await shot('e2e-04-dialog.png');
 
+  await evaluate(`window.__aniskipTestLoaded = false; AS.api.fetchSkipTimes = async () => { window.__aniskipTestLoaded = true; return [{type:'op',startMs:120000,endMs:130000}]; }`);
   await key('Enter');
   const playerReady = await waitFor(`!document.querySelector('#player').classList.contains('hidden') && (function(){ var v = document.querySelector('#video'); return v.readyState >= 2 && v.videoWidth > 0; })()`, 30000, 'player ready');
   check('player starts and video has dimensions', playerReady);
+  check('volume slider is hidden and mute control has no emoji', await evaluate(`document.querySelector('#volumeSlider').getBoundingClientRect().width === 0 && !document.querySelector('#btnMute').textContent.trim()`));
+  const muteButtonRect = JSON.parse(await evaluate(`(function(){var r=document.querySelector('#btnMute').getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()`));
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: muteButtonRect.x, y: muteButtonRect.y });
+  await sleep(250);
+  check('volume slider appears on hover', await evaluate(`document.querySelector('#volumeSlider').getBoundingClientRect().width > 40`));
+  const skipInitiallyHidden = await waitFor(`window.__aniskipTestLoaded && document.querySelector('#btnFloatingSkip').classList.contains('hidden')`, 5000, 'AniSkip hidden before interval');
+  check('AniSkip stays hidden before the interval without a countdown', skipInitiallyHidden);
+  await evaluate(`(function(){var v=document.querySelector('#video');v.currentTime=120;v.dispatchEvent(new Event('timeupdate'))})()`);
+  const skipReady = await waitFor(`!document.querySelector('#btnFloatingSkip').classList.contains('hidden')`, 5000, 'AniSkip button');
+  check('AniSkip appears only inside the intro interval', skipReady && await evaluate(`document.querySelector('#btnFloatingSkip').textContent === 'Salta Sigla'`));
+  if (skipReady) {
+    await clickSelector('#btnFloatingSkip');
+    check('AniSkip button seeks past the intro', await waitFor(`document.querySelector('#video').currentTime >= 129`, 3000, 'skip seek'));
+  }
+  await evaluate(`(function(){var s=document.querySelector('#volumeSlider');s.value='0.42';s.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  check('player volume slider changes audio level', await evaluate(`Math.abs(document.querySelector('#video').volume - 0.42) < 0.02`));
+  await clickSelector('#btnMute');
+  check('player mute button toggles audio', await evaluate(`document.querySelector('#video').muted`));
+  await clickSelector('#btnMute');
+  check('player unmutes at the previous volume', await evaluate(`!document.querySelector('#video').muted && Math.abs(document.querySelector('#video').volume - 0.42) < 0.02`));
   check('player shows a fullscreen button beside quality', await evaluate(`!!document.querySelector('#btnFullscreen') && document.querySelector('#btnFullscreen').getAttribute('aria-label') === 'Schermo intero'`));
   await clickSelector('#btnFullscreen');
   const fullscreenEntered = await waitFor(`document.fullscreenElement === document.querySelector('#player') && document.querySelector('#btnFullscreen').getAttribute('aria-pressed') === 'true'`, 5000, 'enter fullscreen');
@@ -279,7 +304,7 @@ try {
   // 9. LIST
   await evaluate(`document.querySelector('.nav[data-tab="list"]').click()`);
   await sleep(900);
-  check('"La mia lista" lists the entry', (await evaluate(`document.querySelectorAll('#listGrid .cont-card').length`)) === 1, await evaluate(`document.querySelector('#listGrid').textContent.replace(/\\s+/g, ' ').trim().slice(0, 90)`));
+  check('"La mia lista" highlights the next episode to resume', (await evaluate(`document.querySelectorAll('#listFeaturedWrap .library-featured').length`)) === 1, await evaluate(`document.querySelector('#listFeaturedWrap').textContent.replace(/\\s+/g, ' ').trim().slice(0, 90)`));
   await shot('e2e-08-list.png');
 
   // 10. SETTINGS + DELETE from list
@@ -289,7 +314,7 @@ try {
   check('settings shows info and version', /Versione 1\.9\.0/.test(info) && /AnimeUnity/.test(info), info.split('\n')[0]);
   await evaluate(`document.querySelector('.nav[data-tab="list"]').click()`);
   await sleep(700);
-  await evaluate(`document.querySelector('#listGrid .cont-card').focus()`);
+  await evaluate(`document.querySelector('#listFeaturedWrap .feature-resume').focus()`);
   await key('Delete');
   const removeDialog = await waitFor(`!document.querySelector('#dialog').classList.contains('hidden') && Array.from(document.querySelectorAll('.dialog-item')).some(b => b.textContent.includes('Rimuovi da'))`, 5000, 'continue remove dialog');
   check('Delete opens the continue management menu', removeDialog);
@@ -297,7 +322,7 @@ try {
     await evaluate(`Array.from(document.querySelectorAll('.dialog-item')).find(b => b.textContent.includes('Rimuovi da')).click()`);
   }
   await sleep(800);
-  check('Delete removes the continue entry', (await evaluate(`document.querySelectorAll('#listGrid .cont-card').length`)) === 0);
+  check('Delete removes the continue entry', (await evaluate(`document.querySelectorAll('#listFeaturedWrap .library-featured').length`)) === 0);
   await shot('e2e-09-empty-list.png');
 
   const failed = results.filter((r) => !r.ok);

@@ -70,6 +70,22 @@ test('archive page carries pagination', () => {
   assert.equal(page.total, 61);
 });
 
+test('AniList season parsing keeps only distinct anime prequels and sequels', () => {
+  const seasons = api.parseAnimeSeasons(JSON.stringify({
+    data: { Media: { relations: { edges: [
+      { relationType: 'PREQUEL', node: { id: 1, idMal: 11, type: 'ANIME', title: { romaji: 'First Season' } } },
+      { relationType: 'SEQUEL', node: { id: 2, idMal: 22, type: 'ANIME', title: { english: 'Second Season' }, seasonYear: 2025 } },
+      { relationType: 'SIDE_STORY', node: { id: 3, type: 'ANIME', title: { romaji: 'Side Story' } } },
+      { relationType: 'SEQUEL', node: { id: 2, type: 'ANIME', title: { romaji: 'Duplicate' } } },
+      { relationType: 'SEQUEL', node: { id: 4, type: 'MANGA', title: { romaji: 'Manga' } } },
+    ] } } },
+  }));
+  assert.equal(seasons.length, 2);
+  assert.equal(seasons[0].title, 'First Season');
+  assert.equal(seasons[1].malId, 22);
+  assert.equal(seasons[1].seasonYear, 2025);
+});
+
 test('airing series episode count comes from next_episode_number minus one', () => {
   const onePiece = api.parseArchive(archiveJson).items[0];
   assert.equal(onePiece.episodeCount, 1180);

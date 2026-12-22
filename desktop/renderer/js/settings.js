@@ -78,6 +78,14 @@
         '</div>' +
 
         '<div class="settings-card">' +
+          '<div class="settings-card-title">Amplificazione audio</div>' +
+          '<div class="settings-card-sub">Attiva il volume fino al 150% per le tracce poco udibili. Livelli elevati possono distorcere l’audio.</div>' +
+          '<div class="settings-chips">' +
+            '<button id="chipVolumeBoost" class="chip focusable" type="button">Boost 150%: Off</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="settings-card">' +
           '<div class="settings-card-title">Salto intro (AniSkip)</div>' +
           '<div class="settings-card-sub">Usa i timestamp online di AniSkip v2 per saltare sigle (OP), ending (ED) e recap. Se non disponibili, resta attivo il classico +85s manuale.</div>' +
           '<div class="settings-chips" id="skipModeChips">' +
@@ -88,6 +96,20 @@
           '<div class="settings-chips skip-extras" id="rowSkipExtras">' +
             '<button id="chipSkipEd" class="chip focusable" type="button">Ending (ED): Off</button>' +
             '<button id="chipSkipRecap" class="chip focusable selected" type="button">Recap: On</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="settings-card">' +
+          '<div class="settings-card-title">Episodio successivo</div>' +
+          '<div class="settings-card-sub">Scegli se avviare automaticamente il prossimo episodio con 5 secondi di preavviso oppure attendere la conferma con OK.</div>' +
+          '<div class="settings-chips" id="nextEpisodeChips">' +
+            '<button id="chipNextManual" class="chip focusable selected" type="button">Richiedi OK</button>' +
+            '<button id="chipNextAuto" class="chip focusable" type="button">Automatico · preavviso 5s</button>' +
+          '</div>' +
+          '<div class="settings-card-sub">In automatico, il conto alla rovescia parte:</div>' +
+          '<div class="settings-chips" id="nextEpisodeTimingChips">' +
+            '<button id="chipNextAtEndingStart" class="chip focusable" type="button">All’inizio dell’ending</button>' +
+            '<button id="chipNextAtEndingEnd" class="chip focusable selected" type="button">Alla fine dell’ending</button>' +
           '</div>' +
         '</div>' +
 
@@ -104,6 +126,14 @@
     for (const [sel, mode] of SKIP_CHIPS) {
       $(sel).addEventListener('click', () => selectSkipMode(mode));
     }
+    $('#chipNextManual').addEventListener('click', () => selectAutoPlayNext(false));
+    $('#chipNextAuto').addEventListener('click', () => selectAutoPlayNext(true));
+    $('#chipNextAtEndingStart').addEventListener('click', () => selectAutoNextTiming('ending-start'));
+    $('#chipNextAtEndingEnd').addEventListener('click', () => selectAutoNextTiming('ending-end'));
+    $('#chipVolumeBoost').addEventListener('click', () => {
+      const current = !!((AS.state.watch || {}).volumeBoostEnabled);
+      selectVolumeBoost(!current);
+    });
     $('#chipSkipEd').addEventListener('click', async () => {
       const cur = !!((AS.state.watch || {}).skipIncludeEd);
       try {
@@ -149,6 +179,8 @@
     const acc = AS.state.account;
     if (acc) updateAccount(acc);
     refreshChips();
+    refreshVolumeBoost();
+    refreshNextEpisodeChips();
     refreshSkipChips();
   }
 
@@ -187,6 +219,24 @@
     }
   }
 
+  function refreshNextEpisodeChips() {
+    if (!built) return;
+    const watch = AS.state.watch || {};
+    const automatic = !!watch.autoPlayNext;
+    const timing = watch.autoNextTiming || 'ending-end';
+    $('#chipNextManual').classList.toggle('selected', !automatic);
+    $('#chipNextAuto').classList.toggle('selected', automatic);
+    $('#chipNextAtEndingStart').classList.toggle('selected', timing === 'ending-start');
+    $('#chipNextAtEndingEnd').classList.toggle('selected', timing !== 'ending-start');
+  }
+
+  function refreshVolumeBoost() {
+    if (!built) return;
+    const enabled = !!((AS.state.watch || {}).volumeBoostEnabled);
+    $('#chipVolumeBoost').classList.toggle('selected', enabled);
+    $('#chipVolumeBoost').textContent = enabled ? 'Boost 150%: On' : 'Boost 150%: Off';
+  }
+
   async function selectQuality(value) {
     try {
       const snap = await api.setDefaultQuality(value);
@@ -202,6 +252,36 @@
       const snap = await api.setSkipMode(mode);
       AS.applyWatch(snap, { silent: true });
       refreshSkipChips();
+    } catch (e) {
+      AS.toast('Impostazione non salvata');
+    }
+  }
+
+  async function selectAutoPlayNext(enabled) {
+    try {
+      const snap = await api.setAutoPlayNext(enabled);
+      AS.applyWatch(snap, { silent: true });
+      refreshNextEpisodeChips();
+    } catch (e) {
+      AS.toast('Impostazione non salvata');
+    }
+  }
+
+  async function selectAutoNextTiming(timing) {
+    try {
+      const snap = await api.setAutoNextTiming(timing);
+      AS.applyWatch(snap, { silent: true });
+      refreshNextEpisodeChips();
+    } catch (e) {
+      AS.toast('Impostazione non salvata');
+    }
+  }
+
+  async function selectVolumeBoost(enabled) {
+    try {
+      const snap = await api.setVolumeBoostEnabled(enabled);
+      AS.applyWatch(snap, { silent: true });
+      refreshVolumeBoost();
     } catch (e) {
       AS.toast('Impostazione non salvata');
     }
@@ -540,7 +620,7 @@
     if (!ctrl) return;
 
     (async () => {
-      const intervalMs = Math.min(15, Math.max(2, Number(challenge.intervalSec) || 5)) * 1000;
+      let intervalMs = Math.min(15, Math.max(2, Number(challenge.intervalSec) || 5)) * 1000;
       const deadline =
         Date.now() + Math.min(1800, Math.max(30, Number(challenge.expiresInSec) || 600)) * 1000;
       const isOpen = () => !state.cancelled && AS.state.dialog.open && AS.state.dialog.controller === ctrl;
@@ -563,6 +643,9 @@
           await AS.refreshWatchFromIpc();
           AS.focusDefaultForView('settings');
           return;
+        }
+        if (result && result.type === 'pending' && result.slowDown) {
+          intervalMs += 5000;
         }
         if (result && result.type === 'failed') {
           state.cancelled = true;
@@ -637,6 +720,8 @@
   // ------------------------------------------------------------------ lifecycle
   function refreshWatchState() {
     refreshChips();
+    refreshVolumeBoost();
+    refreshNextEpisodeChips();
     refreshSkipChips();
   }
 
@@ -656,6 +741,8 @@
       if (!built) build();
       updateInfo(AS.state.info);
       refreshChips();
+      refreshVolumeBoost();
+      refreshNextEpisodeChips();
       refreshSkipChips();
       if (AS.state.account) updateAccount(AS.state.account);
     },

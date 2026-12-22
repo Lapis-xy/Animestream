@@ -17,6 +17,9 @@
   let lastScrollLoad = 0;
   let originTab = 'home';
   let originFocus = null;
+  let seasonLoadToken = 0;
+  let episodeFilter = 'all';
+  let episodeQuery = '';
 
   function build() {
     const view = $('#view-detail');
@@ -42,6 +45,21 @@
           '<button id="detailChipDub" class="chip focusable" type="button" aria-pressed="false">Doppiati</button>' +
           '<button id="detailChipSub" class="chip focusable" type="button" aria-pressed="false">Sottotitolati</button>' +
         '</div>' +
+        '<div id="detailSeasons" class="detail-seasons hidden">' +
+          '<div class="season-heading"><span>La saga</span><span id="detailSeasonStatus" class="detail-season-status"></span>' +
+            '<div class="season-arrows"><button id="seasonPrev" class="season-arrow focusable" type="button" aria-label="Stagioni precedenti">‹</button>' +
+            '<button id="seasonNext" class="season-arrow focusable" type="button" aria-label="Stagioni successive">›</button></div></div>' +
+          '<div id="detailSeasonTrack" class="detail-season-track"></div>' +
+        '</div>' +
+        '<div class="episode-panel-head"><div><span class="episode-kicker">IL TUO PROSSIMO PASSO</span>' +
+          '<h2>Episodi</h2><span id="episodeSummary" class="episode-summary"></span></div>' +
+          '<input id="episodeSearch" class="input episode-search focusable" type="search" placeholder="Cerca numero…" aria-label="Cerca episodio per numero" />' +
+        '</div>' +
+        '<div id="episodeFilters" class="episode-filters">' +
+          '<button class="chip focusable selected" type="button" data-episode-filter="all">Tutti</button>' +
+          '<button class="chip focusable" type="button" data-episode-filter="unwatched">Da guardare</button>' +
+          '<button class="chip focusable" type="button" data-episode-filter="watched">Visti</button>' +
+        '</div>' +
         '<div class="detail-grid-wrap">' +
           '<div id="epGrid" class="ep-grid"></div>' +
           '<div id="overlayProgress" class="busy-overlay hidden" tabindex="0"><span class="busy-spinner"></span><span id="overlayProgressText" class="busy-text"></span></div>' +
@@ -53,6 +71,23 @@
     $('#detailChipSub').addEventListener('click', () => setEdition(editions.find((x) => x !== 'ita') || 'jpn'));
     $('#detailStatus').addEventListener('click', openStatusDialog);
     $('#detailWatch').addEventListener('click', () => watchRecord());
+    $('#seasonPrev').addEventListener('click', () => scrollSeasons(-1));
+    $('#seasonNext').addEventListener('click', () => scrollSeasons(1));
+    $('#episodeSearch').addEventListener('input', (event) => {
+      episodeQuery = event.currentTarget.value.trim().toLowerCase();
+      renderEpisodes();
+    });
+    $('#episodeFilters').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-episode-filter]');
+      if (button) setEpisodeFilter(button.getAttribute('data-episode-filter'));
+    });
+    $('#detailSeasonTrack').addEventListener('click', (event) => {
+      const button = event.target.closest('.season-card');
+      if (button && button.getAttribute('data-current') !== 'true') {
+        const selected = seasonRecords[Number(button.getAttribute('data-season-index'))];
+        if (selected) openSeason(selected);
+      }
+    });
     $('#detailRetry').addEventListener('click', retryDetail);
     $('#detailScroll').addEventListener('scroll', () => onScroll(false));
     $('#epGrid').addEventListener('click', (e) => {
@@ -102,17 +137,47 @@
     const snap = AS.state.watch || {};
     const watched = new Set(Array.isArray(snap.watched) ? snap.watched.map(Number) : []);
     const cont = Array.isArray(snap.continue) ? snap.continue : [];
-    grid.innerHTML = episodes.map((ep) => {
+    const watchedCount = episodes.filter((ep) => watched.has(Number(ep.id))).length;
+    const currentCount = entry && Number(entry.total) > 0 ? Number(entry.total) : episodes.length;
+    const remainingCount = Math.max(0, episodes.length - watchedCount);
+    $('#episodeSummary').textContent = episodes.length < currentCount
+      ? episodes.length + ' episodi caricati · ' + currentCount + ' totali'
+      : currentCount + ' episodi';
+    const filtered = episodes.filter((ep) => {
+      const isWatched = watched.has(Number(ep.id));
+      if (episodeFilter === 'watched' && !isWatched) return false;
+      if (episodeFilter === 'unwatched' && isWatched) return false;
+      return !episodeQuery || String(ep.number || '').toLowerCase().includes(episodeQuery);
+    });
+    const filters = $('#episodeFilters');
+    for (const button of filters.querySelectorAll('[data-episode-filter]')) {
+      const filter = button.getAttribute('data-episode-filter');
+      button.classList.toggle('selected', filter === episodeFilter);
+      if (filter === 'all') button.textContent = 'Tutti · ' + episodes.length;
+      else if (filter === 'watched') button.textContent = 'Visti · ' + watchedCount;
+      else button.textContent = 'Da guardare · ' + remainingCount;
+    }
+    grid.innerHTML = filtered.map((ep) => {
       const track = AS.trackFor(ep, edition);
-      let prefix = '';
-      if (watched.has(Number(ep.id))) prefix = '✓  ';
-      else if (cont.some((x) => Number(x.episodeId) === Number(ep.id))) prefix = '▶  ';
+      const isWatched = watched.has(Number(ep.id));
+      const isInProgress = cont.some((x) => Number(x.episodeId) === Number(ep.id));
       const num = String(ep.number || '').trim();
-      return '<button type="button" class="ep focusable" data-episode-id="' + esc(ep.id) + '">' +
-        '<span class="ep-num">' + esc(prefix + (num || '?')) + '</span>' +
+      const status = isWatched ? 'Visto' : isInProgress ? 'Riprendi' : track ? 'Disponibile' : 'Non disponibile';
+      return '<button type="button" class="ep focusable' + (isWatched ? ' watched' : '') +
+        (isInProgress ? ' in-progress' : '') + (!track ? ' unavailable' : '') +
+        '" data-episode-id="' + esc(ep.id) + '"' + (!track ? ' disabled' : '') +
+        ' aria-label="Episodio ' + esc(num || '?') + ' · ' + esc(status) + '">' +
+        '<span class="ep-num">' + esc(num || '?') + '</span>' +
+        '<span class="ep-state">' + esc(status) + '</span>' +
         (track ? '<span class="ep-lang">' + esc(AS.langLabel(track.language)) + '</span>' : '') +
         '</button>';
-    }).join('');
+    }).join('') || '<div class="episode-empty">Nessun episodio corrisponde a questi filtri.</div>';
+  }
+
+  function setEpisodeFilter(filter) {
+    if (!['all', 'unwatched', 'watched'].includes(filter)) return;
+    episodeFilter = filter;
+    renderEpisodes();
   }
 
   function renderCachedStatus(status) {
@@ -130,6 +195,10 @@
     entry = null;
     episodes = [];
     edition = null;
+    episodeFilter = 'all';
+    episodeQuery = '';
+    if ($('#episodeSearch')) $('#episodeSearch').value = '';
+    seasonLoadToken++;
     AS.state.view = 'detail';
     $('#topbar').classList.add('hidden');
     $('#view-detail').classList.remove('hidden');
@@ -139,6 +208,7 @@
     $('#detailMeta').textContent = AS.metaLine(record);
     $('#detailGenres').textContent = Array.isArray(record.genres) ? record.genres.join('  ·  ') : '';
     $('#detailPlot').textContent = record.plot || '';
+    loadSeasonStrip(record);
     $('#detailPosterImg').src = record.posterUrl || '';
     $('#detailBannerImg').src = record.bannerUrl || record.posterUrl || '';
     $('#detailScroll').scrollTop = 0;
@@ -186,6 +256,88 @@
     }).catch(() => {
       if (episodes.length === 0) showDetailError('aggiornamento non riuscito · riapri la scheda per riprovare');
     });
+  }
+
+  let seasonRecords = [];
+
+  function scrollSeasons(direction) {
+    const track = $('#detailSeasonTrack');
+    if (track) track.scrollBy({ left: direction * Math.max(track.clientWidth * 0.75, 240), behavior: 'smooth' });
+  }
+
+  function renderSeasonStrip(record, related) {
+    const strip = $('#detailSeasons');
+    const status = $('#detailSeasonStatus');
+    const track = $('#detailSeasonTrack');
+    const prequels = related.filter((item) => item.relationType === 'PREQUEL');
+    const sequels = related.filter((item) => item.relationType === 'SEQUEL');
+    const yearOf = (item) => Number(item.seasonYear || item.year) || 0;
+    prequels.sort((a, b) => (yearOf(a) || Infinity) - (yearOf(b) || Infinity));
+    sequels.sort((a, b) => (yearOf(a) || Infinity) - (yearOf(b) || Infinity));
+    seasonRecords = [
+      ...prequels,
+      { id: record.id, title: record.title, year: Number(record.year) || 0, record, current: true },
+      ...sequels,
+    ];
+    status.textContent = '';
+    strip.classList.remove('hidden');
+    track.innerHTML = seasonRecords.map((season, index) => {
+      const label = season.current ? 'Stai guardando' : 'Stagione ' + (index + 1);
+      const year = Number(season.seasonYear || season.year) || 0;
+      return '<button type="button" class="season-card focusable' + (season.current ? ' current' : '') +
+        '" data-season-index="' + index + '" data-current="' + (season.current ? 'true' : 'false') + '"' +
+        (season.current ? ' disabled aria-current="true"' : '') + '>' +
+        '<span class="season-card-label">' + esc(label) + '</span><span class="season-card-title">' +
+        esc(season.title) + '</span>' + (year ? '<span class="season-card-year">' + esc(year) + '</span>' : '') +
+        '</button>';
+    }).join('');
+  }
+
+  async function loadSeasonStrip(currentRecord) {
+    const strip = $('#detailSeasons');
+    const status = $('#detailSeasonStatus');
+    const track = $('#detailSeasonTrack');
+    const token = ++seasonLoadToken;
+    seasonRecords = [];
+    track.innerHTML = '';
+    if (!(Number(currentRecord.anilistId) > 0)) {
+      strip.classList.add('hidden');
+      return;
+    }
+    strip.classList.remove('hidden');
+    status.textContent = 'Caricamento stagioni…';
+    try {
+      const related = await api.animeSeasons(currentRecord.anilistId);
+      if (token !== seasonLoadToken || record !== currentRecord) return;
+      if (!Array.isArray(related) || related.length === 0) {
+        strip.classList.add('hidden');
+        return;
+      }
+      renderSeasonStrip(currentRecord, related);
+    } catch (error) {
+      if (token !== seasonLoadToken || record !== currentRecord) return;
+      status.textContent = 'Stagioni non disponibili';
+      track.innerHTML = '';
+    }
+  }
+
+  async function openSeason(season) {
+    const titles = [season.title].filter(Boolean);
+    try {
+      for (const title of titles) {
+        const page = await api.archive({ query: title, page: 1 });
+        const items = Array.isArray(page && page.items) ? page.items : [];
+        const match = (Number(season.malId) > 0 && items.find((item) => Number(item.malId) === Number(season.malId))) ||
+          items.find((item) => String(item.title || '').trim().toLowerCase() === String(title).trim().toLowerCase());
+        if (match) {
+          AS.detail.open(match);
+          return;
+        }
+      }
+      AS.toast('Questa stagione non è presente nel catalogo');
+    } catch (error) {
+      AS.toast('Impossibile aprire la stagione: ' + (AS.cleanError(error) || 'errore di rete'));
+    }
   }
 
   function showBusy(text) { busy = true; $('#overlayProgressText').textContent = text || ''; $('#overlayProgress').classList.remove('hidden'); }
@@ -271,6 +423,8 @@
       AS.player.open({
         animeId: record.id,
         malId: record.malId,
+        episodeCount: record.episodeCount,
+        record,
         episodeId: ep.id,
         episodeNumber: ep.number,
         language: track.language,

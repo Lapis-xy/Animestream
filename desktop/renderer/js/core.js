@@ -333,6 +333,9 @@
       w: snapshot.watched || [],
       s: snapshot.savedAnime || [],
       q: snapshot.defaultQuality,
+      vb: snapshot.volumeBoostEnabled,
+      an: snapshot.autoPlayNext,
+      ant: snapshot.autoNextTiming,
       sm: snapshot.skipMode,
       ed: snapshot.skipIncludeEd,
       rc: snapshot.skipIncludeRecap,
@@ -756,6 +759,11 @@
     if (label) html += '<span class="badge badge-type">' + esc(label) + '</span>';
     if (dubbed) html += '<span class="badge badge-dub">DUB</span>';
     if (o.showEpisodes && epCount > 0) html += '<span class="badge badge-ep">' + esc(epCount) + ' EP</span>';
+    if (o.listStatus) {
+      const statusLabels = { watching: 'In visione', plan: 'Da vedere', completed: 'Concluso' };
+      const statusLabel = statusLabels[o.listStatus];
+      if (statusLabel) html += '<span class="badge badge-list-status status-' + esc(o.listStatus) + '">' + esc(statusLabel) + '</span>';
+    }
     html += '</div>';
     html += '<div class="card-title">' + esc(rec.title) + '</div>';
     html += '</div>';

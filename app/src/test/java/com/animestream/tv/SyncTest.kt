@@ -57,6 +57,17 @@ class SyncCodecTest {
     }
 
     @Test
+    fun avatarPayloadRoundTripsAndMergePreservesTheNewestImageOrRemoval() {
+        val image = SyncPayload(avatarData = "bG9jYWw=", avatarUpdatedAtMs = 100L)
+        val newerImage = SyncPayload(avatarData = "cmVtb3Rl", avatarUpdatedAtMs = 200L)
+        val removal = SyncPayload(avatarUpdatedAtMs = 300L)
+
+        assertEquals(image, SyncPayloadCodec.decode(SyncPayloadCodec.encode(image)))
+        assertEquals(newerImage, SyncMergePolicy.merge(image, newerImage).copy(updatedAtMs = 0L))
+        assertEquals(removal, SyncMergePolicy.merge(newerImage, removal).copy(updatedAtMs = 0L))
+    }
+
+    @Test
     fun gzipKeepsThePayloadSmall() {
         val many = SyncPayload(
             version = 1,

@@ -135,6 +135,8 @@ function normalizePayload(payload) {
     updatedAtMs: num(p.updatedAtMs),
     nickname: str(p.nickname),
     nicknameUpdatedAtMs: num(p.nicknameUpdatedAtMs),
+    avatarData: str(p.avatarData),
+    avatarUpdatedAtMs: num(p.avatarUpdatedAtMs),
     savedAnime: (Array.isArray(p.savedAnime) ? p.savedAnime : []).map(normalizeSavedEntry),
     removedContinue: (Array.isArray(p.removedContinue) ? p.removedContinue : []).map(normalizeRemovedEntry),
   };
@@ -152,6 +154,8 @@ function payloadToJsonObject(payload) {
   };
   if (!isBlank(p.nickname)) out.nickname = p.nickname;
   if (p.nicknameUpdatedAtMs > 0) out.nicknameUpdatedAtMs = p.nicknameUpdatedAtMs;
+  if (!isBlank(p.avatarData)) out.avatarData = p.avatarData;
+  if (p.avatarUpdatedAtMs > 0) out.avatarUpdatedAtMs = p.avatarUpdatedAtMs;
   out.continueEntries = p.continueEntries.map(encodeContinueEntry);
   if (p.removedContinue.length > 0) {
     out.removedContinue = p.removedContinue.map((e) => ({
@@ -225,6 +229,8 @@ function payloadFromJsonObject(o) {
     updatedAtMs: num(root.updatedAtMs),
     nickname: str(root.nickname),
     nicknameUpdatedAtMs: num(root.nicknameUpdatedAtMs),
+    avatarData: str(root.avatarData),
+    avatarUpdatedAtMs: num(root.avatarUpdatedAtMs),
     savedAnime: saved,
     removedContinue: removed,
   });
@@ -404,23 +410,43 @@ const SyncMergePolicy = {
       const prev = removedById.get(entry.episodeId);
       if (!prev || entry.removedAtMs > prev.removedAtMs) removedById.set(entry.episodeId, entry);
     }
-    const removedContinue = [...removedById.values()]
-      .sort((a, b) => b.removedAtMs - a.removedAtMs || b.episodeId - a.episodeId)
-      .slice(0, SyncConstants.MAX_REMOVED_CONTINUE);
-
     const continueById = new Map();
     for (const entry of [...local.continueEntries, ...remote.continueEntries]) {
       const previous = continueById.get(entry.episodeId);
       continueById.set(entry.episodeId, previous === undefined ? entry : newerContinue(previous, entry));
     }
-    const continueEntries = [...continueById.values()]
+    const candidates = [...continueById.values()]
       .filter((e) => {
         const removed = removedById.get(e.episodeId);
         const removedAt = removed ? removed.removedAtMs : -Infinity;
         return removedAt < e.updatedAt;
       })
       .sort((a, b) => b.updatedAt - a.updatedAt || b.episodeId - a.episodeId)
-      .slice(0, SyncConstants.MAX_CONTINUE);
+    const seenAnimeIds = new Set();
+    const continueEntries = [];
+    const duplicateEntries = [];
+    for (const entry of candidates) {
+      if (entry.animeId > 0 && seenAnimeIds.has(entry.animeId)) {
+        duplicateEntries.push(entry);
+        continue;
+      }
+      if (entry.animeId > 0) seenAnimeIds.add(entry.animeId);
+      continueEntries.push(entry);
+      if (continueEntries.length >= SyncConstants.MAX_CONTINUE) break;
+    }
+    const duplicateRemovedAt = duplicateEntries.length > 0
+      ? Math.max(updatedAt, ...candidates.map((entry) => entry.updatedAt)) + 1
+      : 0;
+    for (const entry of duplicateEntries) {
+      const previous = removedById.get(entry.episodeId);
+      if (!previous || duplicateRemovedAt > previous.removedAtMs) {
+        removedById.set(entry.episodeId, { episodeId: entry.episodeId, removedAtMs: duplicateRemovedAt });
+      }
+    }
+    const removedContinue = [...removedById.values()]
+      .sort((a, b) => b.removedAtMs - a.removedAtMs || b.episodeId - a.episodeId)
+      .slice(0, SyncConstants.MAX_REMOVED_CONTINUE);
+    const mergedUpdatedAt = Math.max(updatedAt, duplicateRemovedAt);
 
     let watched = [...local.watchedIds, ...remote.watchedIds].filter((id) => id > 0);
     watched = [...new Set(watched)].sort((a, b) => a - b);
@@ -459,6 +485,22 @@ const SyncMergePolicy = {
       nickAt = remote.nicknameUpdatedAtMs;
     }
 
+    let avatarData;
+    let avatarUpdatedAtMs;
+    if (local.avatarUpdatedAtMs > remote.avatarUpdatedAtMs) {
+      avatarData = local.avatarData;
+      avatarUpdatedAtMs = local.avatarUpdatedAtMs;
+    } else if (remote.avatarUpdatedAtMs > local.avatarUpdatedAtMs) {
+      avatarData = remote.avatarData;
+      avatarUpdatedAtMs = remote.avatarUpdatedAtMs;
+    } else if (local.avatarData >= remote.avatarData) {
+      avatarData = local.avatarData;
+      avatarUpdatedAtMs = local.avatarUpdatedAtMs;
+    } else {
+      avatarData = remote.avatarData;
+      avatarUpdatedAtMs = remote.avatarUpdatedAtMs;
+    }
+
     const savedById = new Map();
     for (const entry of [...local.savedAnime, ...remote.savedAnime]) {
       if (entry.animeId <= 0) continue;
@@ -474,9 +516,11 @@ const SyncMergePolicy = {
       continueEntries,
       watchedIds: watched,
       episodeIndex,
-      updatedAtMs: updatedAt,
+      updatedAtMs: mergedUpdatedAt,
       nickname,
       nicknameUpdatedAtMs: nickAt,
+      avatarData,
+      avatarUpdatedAtMs,
       savedAnime,
       removedContinue,
     });
@@ -790,7 +834,8 @@ class GoogleDriveSyncBackend {
     const o = JSON.parse(text);
     const deviceCode = str(o.device_code);
     if (isBlank(deviceCode)) throw new Error('device_code mancante');
-    let verificationUrl = str(o.verification_url);
+    let verificationUrl = str(o.verification_uri_complete);
+    if (isBlank(verificationUrl)) verificationUrl = str(o.verification_url);
     if (isBlank(verificationUrl)) verificationUrl = str(o.verification_uri);
     if (isBlank(verificationUrl)) verificationUrl = GOOGLE_CONSTANTS.DEFAULT_VERIFICATION_URL;
     return {
@@ -845,7 +890,8 @@ class GoogleDriveSyncBackend {
       };
     }
     const error = oauthErrorCode(text);
-    if (error === 'authorization_pending' || error === 'slow_down') return { type: 'pending' };
+    if (error === 'authorization_pending') return { type: 'pending' };
+    if (error === 'slow_down') return { type: 'pending', slowDown: true };
     if (error === 'access_denied') return { type: 'failed', message: 'Accesso negato' };
     if (error === 'expired_token') return { type: 'failed', message: 'Codice scaduto, riprova' };
     return {
@@ -1057,18 +1103,20 @@ class GoogleDriveSyncBackend {
 // ---------------------------------------------------------------------------
 
 class SyncManager {
-  constructor({ dir, store, cache, auth, backend = null, clock = () => Date.now(), onStateChange = null } = {}) {
+  constructor({ dir, store, cache, auth, backend = null, avatar = null, clock = () => Date.now(), onStateChange = null } = {}) {
     this.dir = dir;
     this.store = store;
     this.cache = cache;
     this.auth = auth;
     this.backend = backend;
+    this.avatar = avatar;
     this.clock = clock;
     this.onStateChange = onStateChange;
     this.file = path.join(dir, 'animestream-sync.json');
     this.dirty = false;
     this.lastSync = 0;
     this.dirtyGeneration = 0;
+    this.avatarUpdatedAtMs = 0;
     this.requestInFlight = false;
     this._lock = Promise.resolve();
     this._load();
@@ -1079,9 +1127,13 @@ class SyncManager {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.dirty = raw.dirty === true;
       this.lastSync = num(raw.lastSync);
+      this.avatarUpdatedAtMs = num(raw.avatarUpdatedAtMs);
     } catch (e) {
       this.dirty = false;
       this.lastSync = 0;
+    }
+    if (this.avatarUpdatedAtMs <= 0 && this.avatar && typeof this.avatar.lastModifiedAtMs === 'function') {
+      this.avatarUpdatedAtMs = this.avatar.lastModifiedAtMs(this.dir);
     }
   }
 
@@ -1089,7 +1141,11 @@ class SyncManager {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ dirty: this.dirty, lastSync: this.lastSync }), 'utf8');
+      fs.writeFileSync(tmp, JSON.stringify({
+        dirty: this.dirty,
+        lastSync: this.lastSync,
+        avatarUpdatedAtMs: this.avatarUpdatedAtMs,
+      }), 'utf8');
       try {
         fs.renameSync(tmp, this.file);
       } catch (e) {
@@ -1120,6 +1176,11 @@ class SyncManager {
     this.dirty = true;
     this._persist();
     this._notify();
+  }
+
+  markAvatarChanged() {
+    this.avatarUpdatedAtMs = Math.max(this.clock(), this.avatarUpdatedAtMs + 1);
+    this.markDirty();
   }
 
   isDirty() {
@@ -1216,6 +1277,15 @@ class SyncManager {
       const merged = payloadEquals(latest, local)
         ? outcome.merged
         : SyncMergePolicy.merge(latest, outcome.merged);
+      if (this.avatar && merged.avatarUpdatedAtMs > 0) {
+        const applied = this.avatar.applySyncedSnapshot(
+          this.dir,
+          merged.avatarData,
+          merged.avatarUpdatedAtMs
+        );
+        if (!applied) throw new Error('Immagine profilo sincronizzata non valida');
+      }
+      this.avatarUpdatedAtMs = merged.avatarUpdatedAtMs;
       this.store.applyMerged(merged);
       if (this.cache && typeof this.cache.mergeIndex === 'function') {
         this.cache.mergeIndex(merged.episodeIndex);
@@ -1260,7 +1330,8 @@ class SyncManager {
       ...removed.map((r) => num(r.removedAtMs)),
       ...index.map((i) => num(i.updatedAtMs)),
       ...saved.map((s) => num(s.updatedAtMs)),
-      session ? num(session.nicknameUpdatedAtMs) : 0
+      session ? num(session.nicknameUpdatedAtMs) : 0,
+      this.avatarUpdatedAtMs
     );
     return normalizePayload({
       version: SyncPayloadCodec.CURRENT_VERSION,
@@ -1270,6 +1341,10 @@ class SyncManager {
       updatedAtMs: updatedAt,
       nickname: session ? session.nickname : '',
       nicknameUpdatedAtMs: session ? num(session.nicknameUpdatedAtMs) : 0,
+      avatarData: this.avatar && typeof this.avatar.loadBytes === 'function'
+        ? (this.avatar.loadBytes(this.dir) || Buffer.alloc(0)).toString('base64')
+        : '',
+      avatarUpdatedAtMs: this.avatarUpdatedAtMs,
       savedAnime: saved,
       removedContinue: removed,
     });

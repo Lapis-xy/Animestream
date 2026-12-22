@@ -3,7 +3,8 @@
 /**
  * Local profile avatar store. Port of Android's AvatarStore.kt:
  * the image is center-cropped square, resized to 256x256 and stored as JPEG (quality 90)
- * in the app's userData folder (`profile_avatar.jpg`). No image is ever uploaded.
+ * in the app's userData folder (`profile_avatar.jpg`). It is included in the Drive snapshot
+ * only when Google Drive sync is enabled.
  */
 
 const fs = require('fs');
@@ -22,6 +23,50 @@ const MAX_REDIRECTS = 5;
 
 function avatarPath(dir) {
   return path.join(dir, AVATAR_FILE);
+}
+
+function lastModifiedAtMs(dir) {
+  try {
+    const stat = fs.statSync(avatarPath(dir));
+    return stat.isFile() && stat.size > 0 ? Math.max(1, Math.trunc(stat.mtimeMs)) : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function loadBytes(dir) {
+  try {
+    const file = avatarPath(dir);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size <= 0) return null;
+    return fs.readFileSync(file);
+  } catch (e) {
+    return null;
+  }
+}
+
+function applySyncedSnapshot(dir, data, updatedAtMs) {
+  try {
+    if (!Number.isFinite(updatedAtMs) || updatedAtMs <= 0) return false;
+    if (typeof data !== 'string' || data.length > 700000) return false;
+    if (data === '') {
+      try {
+        const file = avatarPath(dir);
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+      } catch (e) {
+        return false;
+      }
+      return true;
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) return false;
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.length === 0 || bytes.length > 512 * 1024) return false;
+    const current = loadBytes(dir);
+    if (current && current.equals(bytes)) return true;
+    return saveProcessed(dir, bytes);
+  } catch (e) {
+    return false;
+  }
 }
 
 function hasCustomAvatar(dir) {
@@ -226,6 +271,9 @@ module.exports = {
   TARGET_SIZE,
   JPEG_QUALITY,
   avatarPath,
+  lastModifiedAtMs,
+  loadBytes,
+  applySyncedSnapshot,
   hasCustomAvatar,
   loadDataUrl,
   removeAvatar,

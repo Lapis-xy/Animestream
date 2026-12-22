@@ -277,7 +277,7 @@ class AuthRepositoryTest {
     @Test
     fun deviceLoginStoresTheSessionOnlyWhenAuthorized() = runBlocking {
         val authorizedSession = AuthSession("acc-2", "TV", "tok-2", 42L)
-        var nextResult: DeviceTokenResult = DeviceTokenResult.Pending
+        var nextResult: DeviceTokenResult = DeviceTokenResult.Pending()
         val backend = object : CloudSyncBackend {
             override suspend fun requestDeviceCode() = DeviceCodeChallenge("dev", "USER", "https://x/device", 300, 3)
             override suspend fun pollDeviceToken(deviceCode: String): DeviceTokenResult = nextResult

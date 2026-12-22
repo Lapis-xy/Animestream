@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain, shell, dialog, clipboard } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const api = require('./api');
 const store = require('./store');
@@ -10,7 +11,6 @@ const sync = require('./sync');
 const avatar = require('./avatar');
 
 const DEFAULT_GOOGLE_CLIENT_ID = '589682815273-kvkl76sl0a49d8e2ndg7bv0mk4b8homs.apps.googleusercontent.com';
-const DEFAULT_GOOGLE_CLIENT_SECRET = '';
 
 let mainWindow = null;
 let userDataDir = '';
@@ -23,6 +23,16 @@ let syncManager = null;
 function envOr(name, fallback) {
   const value = process.env[name];
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+}
+
+function bundledGoogleClientSecret() {
+  const file = path.join(process.resourcesPath, 'google-drive-client-secret.txt');
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return '';
+    throw error;
+  }
 }
 
 function accountState() {
@@ -81,6 +91,31 @@ function createWindow() {
     },
   });
   mainWindow.setMenuBarVisibility(false);
+  // The signed MP4 CDN omits CORS headers, which Web Audio needs for volume boost.
+  mainWindow.webContents.session.webRequest.onHeadersReceived(
+    { urls: ['https://*/*'] },
+    (details, callback) => {
+      const requestHeaders = details.requestHeaders || {};
+      const origin = requestHeaders.Origin || requestHeaders.origin;
+      if (details.resourceType !== 'media' || !origin) {
+        callback({});
+        return;
+      }
+      const responseHeaders = { ...(details.responseHeaders || {}) };
+      const allowOriginKey = Object.keys(responseHeaders)
+        .find((key) => key.toLowerCase() === 'access-control-allow-origin') || 'Access-Control-Allow-Origin';
+      const exposeHeadersKey = Object.keys(responseHeaders)
+        .find((key) => key.toLowerCase() === 'access-control-expose-headers') || 'Access-Control-Expose-Headers';
+      const exposed = String((responseHeaders[exposeHeadersKey] || []).join(', ')).split(',')
+        .map((header) => header.trim()).filter(Boolean);
+      for (const header of ['Accept-Ranges', 'Content-Length', 'Content-Range']) {
+        if (!exposed.some((value) => value.toLowerCase() === header.toLowerCase())) exposed.push(header);
+      }
+      responseHeaders[allowOriginKey] = [origin];
+      responseHeaders[exposeHeadersKey] = [exposed.join(', ')];
+      callback({ responseHeaders });
+    }
+  );
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
@@ -96,6 +131,7 @@ function createWindow() {
 function registerIpc() {
   // ---------------------------------------------------------------- catalogue
   ipcMain.handle('api:archive', (_e, opts) => api.archive(opts || {}));
+  ipcMain.handle('api:animeSeasons', (_e, anilistId) => api.animeSeasons(Number(anilistId)));
   ipcMain.handle('api:episodePage', (_e, animeId, start) => api.episodePage(Number(animeId), Number(start) || 1));
   ipcMain.handle('api:episodes', (_e, animeId, knownCount) => api.episodes(Number(animeId), Number(knownCount) || 0));
   ipcMain.handle('api:renditions', (_e, episodeId, videoId) => api.renditions(Number(episodeId), Number(videoId)));
@@ -114,6 +150,9 @@ function registerIpc() {
   ipcMain.handle('watch:setStatus', (_e, record, status) => store.setAnimeStatus(record, status));
   ipcMain.handle('watch:clear', () => store.clearAll());
   ipcMain.handle('settings:setQuality', (_e, quality) => store.setDefaultQuality(String(quality)));
+  ipcMain.handle('settings:setVolumeBoostEnabled', (_e, enabled) => store.setVolumeBoostEnabled(!!enabled));
+  ipcMain.handle('settings:setAutoPlayNext', (_e, enabled) => store.setAutoPlayNext(!!enabled));
+  ipcMain.handle('settings:setAutoNextTiming', (_e, timing) => store.setAutoNextTiming(String(timing)));
   ipcMain.handle('settings:setSkipMode', (_e, mode) => store.setSkipMode(String(mode)));
   ipcMain.handle('settings:setSkipIncludeEd', (_e, enabled) => store.setSkipIncludeEd(!!enabled));
   ipcMain.handle('settings:setSkipIncludeRecap', (_e, enabled) => store.setSkipIncludeRecap(!!enabled));
@@ -137,6 +176,9 @@ function registerIpc() {
   ipcMain.handle('account:state', () => accountState());
   ipcMain.handle('account:loginBegin', async () => {
     if (!backend) throw new Error('Sincronizzazione cloud non configurata in questa build.');
+    if (!backend.clientId || !backend.clientSecret) {
+      throw new Error('Google Drive non configurato: imposta ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET e riavvia l’app.');
+    }
     return auth.beginDeviceLogin(backend);
   });
   ipcMain.handle('account:loginPoll', async (_e, challenge) => {
@@ -198,16 +240,27 @@ function registerIpc() {
       return null;
     }
     const ok = avatar.saveFromFile(userDataDir, result.filePaths[0]);
-    if (ok) broadcastState();
+    if (ok) {
+      syncManager.markAvatarChanged();
+      syncManager.requestSync().catch(() => {});
+      broadcastState();
+    }
     return ok;
   });
   ipcMain.handle('avatar:saveFromUrl', async (_e, url) => {
     const ok = await avatar.saveFromUrl(userDataDir, String(url === null || url === undefined ? '' : url));
-    if (ok) broadcastState();
+    if (ok) {
+      syncManager.markAvatarChanged();
+      syncManager.requestSync().catch(() => {});
+      broadcastState();
+    }
     return ok;
   });
   ipcMain.handle('avatar:remove', () => {
-    avatar.removeAvatar(userDataDir);
+    if (avatar.removeAvatar(userDataDir)) {
+      syncManager.markAvatarChanged();
+      syncManager.requestSync().catch(() => {});
+    }
     broadcastState();
     return true;
   });
@@ -245,7 +298,10 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     userDataDir = app.getPath('userData');
     const clientId = envOr('ANIMESTREAM_GOOGLE_DRIVE_CLIENT_ID', DEFAULT_GOOGLE_CLIENT_ID);
-    const clientSecret = envOr('ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET', DEFAULT_GOOGLE_CLIENT_SECRET);
+    const clientSecret = envOr(
+      'ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET',
+      bundledGoogleClientSecret()
+    );
 
     auth = new sync.AuthRepository(userDataDir);
     backend = new sync.GoogleDriveSyncBackend({
@@ -273,6 +329,7 @@ if (!gotSingleInstanceLock) {
       cache,
       auth,
       backend,
+      avatar,
       onStateChange: () => broadcastState(),
     });
 

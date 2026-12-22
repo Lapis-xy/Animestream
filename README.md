@@ -21,8 +21,8 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
   - **Player VLC-style migliorato**: SeekBar selezionabile e trascinabile (fix scorrimento D-pad
     con protezione buffering), chiusura via freccia su dalla barra, auto-hide più rapido (`1.8s` / `2.8s`)
     e **AniSkip v2** (Off / Pulsante flottante / Automatico, più toggle per ED e recap).
-  - **Sync Google Drive + profilo**: login device-code OAuth con `drive.file`, nickname sincronizzato,
-    **immagine profilo personalizzata** (galleria o URL, salvata localmente) e tombstone per le rimozioni.
+  - **Sync Google Drive + profilo**: login device-code OAuth con `drive.file`, nickname e immagine
+    profilo personalizzata sincronizzati tra dispositivi, inclusa la rimozione dell'immagine.
   - **La mia lista stile AnimeUnity**: tab `Continua`, `Da vedere`, `In visione`, `Completati`;
     card **Continua** ridisegnate in griglia 2–3 colonne con tempo trascorso/rimanente al posto della
     percentuale e modalità **Rimuovi** dedicata (in Home, La mia lista e Scheda anime).
@@ -59,7 +59,7 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 | **Scheda anime** | Banner, locandina, trama, generi, chip edizione (Italiano · DUB / Originale · SUB) quando l'anime ha entrambe le tracce, "▶ Guarda ora", "Trailer", griglia episodi con ✓ (visto) e ▶ (in corso). Cache locale su disco (stale-while-revalidate): apertura immediata, verifica della prima pagina in background, blocchi successivi caricati scorrendo. Tocco su episodio → scelta qualità (con dimensione) → player |
 | **Player** | ExoPlayer su MP4 firmato o HLS (`.m3u8`): **niente file**, buffer adattivo in RAM (15–30 s / 24 MB sotto 2 GB, 45–60 s / 64 MB oltre); SeekBar selezionabile e trascinabile (◀ ▶ ±10–60 s), OK play/pausa, tieni premuto ▶ = +85 s, **AniSkip v2** (OP/ED/recap con modalità Off / Pulsante / Automatico), auto-hide rapido, ▼ apre barra, ▲ sale sulla SeekBar e poi chiude; autoplay episodio successivo con countdown 5 s; rinnovo automatico URL scaduto |
 | **La mia lista** | Tab sincronizzati: `Continua` (griglia 2–3 colonne con tempo trascorso/totale, tempo rimanente e tasto **Rimuovi** con tombstone cloud), `Da vedere`, `In visione`, `Completati` |
-| **Impostazioni** | Profilo Google Drive (nickname + immagine profilo locale da galleria o URL), qualità predefinita (Auto/1080p/720p/480p), **Salto intro AniSkip** (Off / Pulsante / Automatico + toggle ED/Recap), cancella cronologia locale, info |
+| **Impostazioni** | Profilo Google Drive (nickname + immagine profilo sincronizzata da galleria o URL), qualità predefinita (Auto/1080p/720p/480p), **Salto intro AniSkip** (Off / Pulsante / Automatico + toggle ED/Recap), cancella cronologia locale, info |
 
 Tasti del telecomando:
 
