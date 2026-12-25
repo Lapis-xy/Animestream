@@ -37,8 +37,8 @@ android {
         applicationId = "com.animestream.tv"
         minSdk = 22
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.9.0"
+        versionCode = 19
+        versionName = "1.0.0"
         buildConfigField("String", "SYNC_BASE_URL", buildConfigString("animestream.syncBaseUrl"))
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", buildConfigString("animestream.googleDriveClientId"))
         buildConfigField("String", "GOOGLE_DRIVE_CLIENT_SECRET", buildConfigString("animestream.googleDriveClientSecret"))

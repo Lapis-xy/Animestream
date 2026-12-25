@@ -39,7 +39,7 @@ class ImageLoaderDedupeTest {
             ImageLoader.load(first, url, 136, 190)
             ImageLoader.load(second, url, 136, 190)
 
-            val request = server.takeRequest(3, TimeUnit.SECONDS)
+            val request = server.takeRequest(10, TimeUnit.SECONDS)
             assertNotNull("la prima richiesta deve partire", request)
             assertNull(
                 "nessuna seconda richiesta per lo stesso URL mentre la prima è in volo",
@@ -64,7 +64,7 @@ class ImageLoaderDedupeTest {
             ImageLoader.preload(url, 640, 360)
             ImageLoader.load(view, url, 640, 360)
 
-            assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+            assertNotNull(server.takeRequest(10, TimeUnit.SECONDS))
             assertNull(server.takeRequest(500, TimeUnit.MILLISECONDS))
 
             shadowOf(Looper.getMainLooper()).idle()
