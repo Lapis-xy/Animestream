@@ -7,6 +7,12 @@
   const $$ = AS.$$;
   const esc = AS.esc;
 
+  const ICON_PLAY = '<svg class="ui-icon ui-icon-fill" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>';
+  const ICON_PLUS = '<svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>';
+  const ICON_CHECK = '<svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>';
+  const ICON_CHEVRON_LEFT = '<svg class="ui-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>';
+  const ICON_CHEVRON_RIGHT = '<svg class="ui-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>';
+
   const HERO_INTERVAL_MS = 9000;
   const ROWS = [
     { key: 'latest', title: 'Aggiornati di recente', load: () => api.archive({ sortBy: 'latest' }) },
@@ -48,14 +54,14 @@
             '<div id="heroGenres" class="hero-genres"></div>' +
             '<div id="heroPlot" class="hero-plot hidden"></div>' +
             '<div class="hero-actions">' +
-              '<button id="heroWatch" class="btn-watch focusable" type="button"><span aria-hidden="true">▶</span> Guarda ora</button>' +
-              '<button id="heroAddToList" class="btn-hero-secondary focusable" type="button">＋ <span>Aggiungi alla lista</span></button>' +
+              '<button id="heroWatch" class="btn-watch focusable" type="button">' + ICON_PLAY + '<span>Guarda ora</span></button>' +
+              '<button id="heroAddToList" class="btn-hero-secondary focusable" type="button">' + ICON_PLUS + '<span>Aggiungi alla lista</span></button>' +
               '<span id="heroRating" class="hero-rating hidden"></span>' +
               '<span id="heroMeta" class="hero-meta"></span>' +
             '</div>' +
           '</div>' +
-          '<button id="heroPrev" class="hero-arrow hero-prev focusable" type="button" aria-label="Titolo precedente">‹</button>' +
-          '<button id="heroNext" class="hero-arrow hero-next focusable" type="button" aria-label="Titolo successivo">›</button>' +
+          '<button id="heroPrev" class="hero-arrow hero-prev focusable" type="button" aria-label="Titolo precedente">' + ICON_CHEVRON_LEFT + '</button>' +
+          '<button id="heroNext" class="hero-arrow hero-next focusable" type="button" aria-label="Titolo successivo">' + ICON_CHEVRON_RIGHT + '</button>' +
           '<div id="heroDots" class="hero-dots"></div>' +
         '</div>' +
         '<div id="homeContinue" class="home-section continue hidden">' +
@@ -64,9 +70,9 @@
             '<button id="btnHomeRemoveMode" class="btn btn-ghost focusable" type="button">Rimuovi</button>' +
           '</div>' +
           '<div class="row-carousel continue-carousel">' +
-            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="continue" data-direction="-1" aria-label="Scorri a sinistra">‹</button>' +
+            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="continue" data-direction="-1" aria-label="Scorri a sinistra">' + ICON_CHEVRON_LEFT + '</button>' +
             '<div id="continueTrack" class="cont-track"></div>' +
-            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="continue" data-direction="1" aria-label="Scorri a destra">›</button>' +
+            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="continue" data-direction="1" aria-label="Scorri a destra">' + ICON_CHEVRON_RIGHT + '</button>' +
           '</div>' +
         '</div>' +
         '<div id="homeRows"></div>' +
@@ -82,9 +88,9 @@
             '<div class="row-status section-status" data-row-status="' + esc(def.key) + '">Caricamento…</div>' +
           '</div>' +
           '<div class="row-carousel">' +
-            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="' + esc(def.key) + '" data-direction="-1" aria-label="Scorri a sinistra">‹</button>' +
+            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="' + esc(def.key) + '" data-direction="-1" aria-label="Scorri a sinistra">' + ICON_CHEVRON_LEFT + '</button>' +
             '<div class="row" data-row-track="' + esc(def.key) + '"></div>' +
-            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="' + esc(def.key) + '" data-direction="1" aria-label="Scorri a destra">›</button>' +
+            '<button type="button" class="row-arrow focusable hidden" data-carousel-arrow="' + esc(def.key) + '" data-direction="1" aria-label="Scorri a destra">' + ICON_CHEVRON_RIGHT + '</button>' +
           '</div>' +
         '</div>';
     }
@@ -324,7 +330,7 @@
         if (row.trackEl && row.items.length === 0) row.trackEl.innerHTML = '';
         if (row.statusEl) {
           row.statusEl.className = 'row-status section-status action focusable';
-          row.statusEl.textContent = '⚠ ' + msg + ' — premi Invio per riprovare';
+          row.statusEl.textContent = 'Errore: ' + msg + ' - premi Invio per riprovare';
           row.statusEl.setAttribute('tabindex', '0');
           row.statusEl.setAttribute('role', 'button');
           row.statusEl.style.display = '';
@@ -390,7 +396,7 @@
       }
     }
     const meta = $('#heroMeta');
-    if (meta) meta.textContent = AS.metaLine(item);
+    if (meta) meta.textContent = AS.metaLine(item, { includeScore: false });
     updateHeroListButton(item);
     const plot = $('#heroPlot');
     if (plot) {
@@ -442,8 +448,8 @@
       ? AS.state.watch.savedAnime.find((entry) => Number(entry.animeId) === Number(item.id))
       : null;
     button.innerHTML = saved
-      ? '✓ <span>Gestisci in lista</span>'
-      : '＋ <span>Aggiungi alla lista</span>';
+      ? ICON_CHECK + '<span>Gestisci in lista</span>'
+      : ICON_PLUS + '<span>Aggiungi alla lista</span>';
     button.classList.toggle('in-list', !!saved);
   }
 

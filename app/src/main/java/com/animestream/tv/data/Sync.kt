@@ -279,19 +279,42 @@ object SyncMergePolicy {
             val prev = removedById[entry.episodeId]
             if (prev == null || entry.removedAtMs > prev.removedAtMs) removedById[entry.episodeId] = entry
         }
-        val removedContinue = removedById.values
-            .sortedWith(compareByDescending<RemovedContinueEntry> { it.removedAtMs }.thenByDescending { it.episodeId })
-            .take(MAX_REMOVED_CONTINUE)
-
         val continueById = HashMap<Long, ContinueEntry>()
         for (entry in local.continueEntries + remote.continueEntries) {
+            if (entry.episodeId <= 0L) continue
             val previous = continueById[entry.episodeId]
             continueById[entry.episodeId] = if (previous == null) entry else newerContinue(previous, entry)
         }
-        val continueEntries = continueById.values
+        val candidates = continueById.values
             .filter { e -> (removedById[e.episodeId]?.removedAtMs ?: Long.MIN_VALUE) < e.updatedAt }
             .sortedWith(compareByDescending<ContinueEntry> { it.updatedAt }.thenByDescending { it.episodeId })
-            .take(MAX_CONTINUE)
+        val seenAnimeIds = HashSet<Long>()
+        val continueEntries = ArrayList<ContinueEntry>()
+        val duplicateEntries = ArrayList<ContinueEntry>()
+        for (entry in candidates) {
+            if (entry.animeId > 0L && seenAnimeIds.contains(entry.animeId)) {
+                duplicateEntries.add(entry)
+                continue
+            }
+            if (entry.animeId > 0L) seenAnimeIds.add(entry.animeId)
+            continueEntries.add(entry)
+            if (continueEntries.size >= MAX_CONTINUE) break
+        }
+        val duplicateRemovedAt = if (duplicateEntries.isNotEmpty()) {
+            maxOf(updatedAt, candidates.maxOfOrNull { it.updatedAt } ?: 0L) + 1L
+        } else {
+            0L
+        }
+        for (entry in duplicateEntries) {
+            val previous = removedById[entry.episodeId]
+            if (previous == null || duplicateRemovedAt > previous.removedAtMs) {
+                removedById[entry.episodeId] = RemovedContinueEntry(entry.episodeId, duplicateRemovedAt)
+            }
+        }
+        val removedContinue = removedById.values
+            .sortedWith(compareByDescending<RemovedContinueEntry> { it.removedAtMs }.thenByDescending { it.episodeId })
+            .take(MAX_REMOVED_CONTINUE)
+        val mergedUpdatedAt = maxOf(updatedAt, duplicateRemovedAt)
 
         val watched = (local.watchedIds + remote.watchedIds)
             .filter { it > 0L }
@@ -320,6 +343,13 @@ object SyncMergePolicy {
             else -> remote.nickname to remote.nicknameUpdatedAtMs
         }
 
+        val (avatarData, avatarAt) = when {
+            local.avatarUpdatedAtMs > remote.avatarUpdatedAtMs -> local.avatarData to local.avatarUpdatedAtMs
+            remote.avatarUpdatedAtMs > local.avatarUpdatedAtMs -> remote.avatarData to remote.avatarUpdatedAtMs
+            local.avatarData >= remote.avatarData -> local.avatarData to local.avatarUpdatedAtMs
+            else -> remote.avatarData to remote.avatarUpdatedAtMs
+        }
+
         val savedById = HashMap<Long, SavedAnimeEntry>()
         for (entry in local.savedAnime + remote.savedAnime) {
             if (entry.animeId <= 0L) continue
@@ -330,28 +360,18 @@ object SyncMergePolicy {
             .sortedWith(compareByDescending<SavedAnimeEntry> { it.updatedAtMs }.thenBy { it.animeId })
             .take(MAX_SAVED_ANIME)
 
-        val (avatarData, avatarUpdatedAtMs) = when {
-            local.avatarUpdatedAtMs > remote.avatarUpdatedAtMs ->
-                local.avatarData to local.avatarUpdatedAtMs
-            remote.avatarUpdatedAtMs > local.avatarUpdatedAtMs ->
-                remote.avatarData to remote.avatarUpdatedAtMs
-            local.avatarData >= remote.avatarData ->
-                local.avatarData to local.avatarUpdatedAtMs
-            else -> remote.avatarData to remote.avatarUpdatedAtMs
-        }
-
         return SyncPayload(
             version = maxOf(local.version, remote.version),
             continueEntries = continueEntries,
             watchedIds = watched,
             episodeIndex = episodeIndex,
-            updatedAtMs = updatedAt,
+            updatedAtMs = mergedUpdatedAt,
             nickname = nick,
             nicknameUpdatedAtMs = nickAt,
             savedAnime = savedAnime,
             removedContinue = removedContinue,
             avatarData = avatarData,
-            avatarUpdatedAtMs = avatarUpdatedAtMs,
+            avatarUpdatedAtMs = avatarAt,
         )
     }
 

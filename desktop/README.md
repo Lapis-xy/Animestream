@@ -50,8 +50,8 @@ separati dall'app installata. I pacchetti sono generati localmente e non vanno a
 l'eseguibile contiene Electron e supera i limiti pratici per una normale modifica sorgente. Per
 condividere una build portabile, usa lo ZIP. Le build Windows leggono il client secret da
 `ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET` oppure da `animestream.googleDriveClientSecret` in
-`local.properties` e lo includono nel pacchetto; in sviluppo (`npm start`) va invece impostato
-nell'ambiente del processo. Un segreto incluso in un'app desktop è estraibile da chiunque riceva
+`local.properties` e lo includono nel pacchetto; in sviluppo (`npm start`) viene letto dalle stesse
+fonti. Un segreto incluso in un'app desktop è estraibile da chiunque riceva
 l'installer: non inserirlo nel codice sorgente o nel repository e distribuisci il pacchetto solo
 considerando il client OAuth come pubblico.
 

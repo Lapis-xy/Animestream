@@ -1,22 +1,34 @@
 package com.animestream.tv.ui
 
 import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.animestream.tv.R
+import com.animestream.tv.data.AniListApi
 import com.animestream.tv.data.AnimeRecord
+import com.animestream.tv.data.AnimeSeason
 import com.animestream.tv.data.AnimeUnityApi
 import com.animestream.tv.data.Episode
 import com.animestream.tv.data.EpisodeCache
 import com.animestream.tv.data.EpisodeCacheEntry
 import com.animestream.tv.data.EpisodeCachePolicy
 import com.animestream.tv.data.EpisodeRepository
+import com.animestream.tv.data.EpisodeSequence
 import com.animestream.tv.data.ListStatus
 import com.animestream.tv.data.PagingPolicy
+import com.animestream.tv.data.PlayableEpisode
 import com.animestream.tv.data.QualityPolicy
 import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.VideoTrack
@@ -30,11 +42,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
- * Anime page: banner, plot, edition chips (Italian dub / original sub when both exist),
- * trailer button and the episode grid. Picking an episode asks the portal for its
- * renditions, lets the user choose the quality and resolves a signed stream URL to play.
+ * Anime page matching desktop 1.9.0: explicit Indietro button, banner only when present,
+ * edition chips derived from the episode video languages, the `La saga` season strip,
+ * episode search/filter/summary, and the episode grid with availability states.
  *
  * Episodes are cached on disk: cached blocks render immediately (stale-while-revalidate),
  * only the first page is checked in background, and further blocks are fetched lazily
@@ -50,10 +63,24 @@ class DetailActivity : ComponentActivity() {
     private var episodeEntry: EpisodeCacheEntry? = null
     private var editionOptions: List<String> = emptyList()
     private var edition: String? = null
+    private var editionsFromEpisodes = false
+    private var episodeFilter = EpisodeFilter.ALL
+    private var episodeQuery = ""
     private var busy = false
     private var loadingMore = false
     private var revalidating = false
     private var retryAction: (() -> Unit)? = null
+    private var seasonLoadToken = 0
+    private var seasonRecords: List<SeasonEntry> = emptyList()
+
+    private val episodeSearchWatcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) {
+            episodeQuery = s?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (episodes.isNotEmpty()) renderEpisodes()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,7 +95,9 @@ class DetailActivity : ComponentActivity() {
         record = parsed
 
         bindHeader()
-        setupEditions()
+        // Until episodes arrive, derive editions from the archive languages so the smoke test
+        // and immediate header are complete; the authoritative set is updated from episodes.
+        applyEditions(record.languages, preserveCurrent = false, fromEpisodes = false)
 
         adapter = EpisodeAdapter { episode, track -> onEpisodeClick(episode, track) }
         b.rvEpisodes.layoutManager = GridLayoutManager(this, spanCount())
@@ -92,19 +121,34 @@ class DetailActivity : ComponentActivity() {
             }
         })
 
+        b.btnDetailBack.tvFocus(1.05f, false)
         b.btnWatch.tvFocus(1.05f, false)
         b.btnListStatus.tvFocus(1.05f, false)
         b.chipEditionDub.tvFocus(1.05f, false)
         b.chipEditionSub.tvFocus(1.05f, false)
         b.btnRetry.tvFocus(1.05f, false)
+        b.btnSeasonPrev.tvFocus(1.05f, false)
+        b.btnSeasonNext.tvFocus(1.05f, false)
+        b.chipEpAll.tvFocus(1.05f, false)
+        b.chipEpUnwatched.tvFocus(1.05f, false)
+        b.chipEpWatched.tvFocus(1.05f, false)
 
+        b.btnDetailBack.setOnClickListener { finish() }
         b.btnWatch.setOnClickListener { startWatching() }
         b.btnListStatus.setOnClickListener { openListStatusDialog() }
-        b.chipEditionDub.setOnClickListener { selectEdition(editionOptions.getOrNull(0)) }
-        b.chipEditionSub.setOnClickListener { selectEdition(editionOptions.getOrNull(1)) }
+        b.chipEditionDub.setOnClickListener { selectEdition("ita") }
+        b.chipEditionSub.setOnClickListener { selectEdition(editionOptions.firstOrNull { it != "ita" }) }
         b.btnRetry.setOnClickListener { retryAction?.invoke() }
+        b.btnSeasonPrev.setOnClickListener { scrollSeasons(-1) }
+        b.btnSeasonNext.setOnClickListener { scrollSeasons(1) }
+        b.chipEpAll.setOnClickListener { setEpisodeFilter(EpisodeFilter.ALL) }
+        b.chipEpWatched.setOnClickListener { setEpisodeFilter(EpisodeFilter.WATCHED) }
+        b.chipEpUnwatched.setOnClickListener { setEpisodeFilter(EpisodeFilter.UNWATCHED) }
+        b.etEpisodeSearch.addTextChangedListener(episodeSearchWatcher)
+        updateEpisodeFilterSelection()
 
         refreshListStatusButton()
+        loadSeasonStrip()
         loadEpisodes()
         b.root.post { if (currentFocus == null) b.btnWatch.requestFocus() }
     }
@@ -112,7 +156,7 @@ class DetailActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshListStatusButton()
-        if (::adapter.isInitialized && episodes.isNotEmpty()) adapter.refreshWatchState()
+        if (::adapter.isInitialized && episodes.isNotEmpty()) renderEpisodes()
     }
 
     private fun refreshListStatusButton() {
@@ -168,11 +212,16 @@ class DetailActivity : ComponentActivity() {
     private fun bindHeader() {
         b.tvTitle.text = record.title
         b.tvMeta.text = record.metaLine()
-        b.tvGenres.text = (record.genres + record.studios).joinToString("  ·  ")
-        if (b.tvGenres.text.isNullOrBlank()) b.tvGenres.visibility = View.GONE
+        b.tvGenres.text = record.genres.joinToString("  ·  ")
+        if (b.tvGenres.text.isNullOrBlank()) {
+            b.tvGenres.visibility = View.GONE
+        } else {
+            b.tvGenres.visibility = View.VISIBLE
+        }
         if (record.plot.isBlank()) {
             b.tvPlot.visibility = View.GONE
         } else {
+            b.tvPlot.visibility = View.VISIBLE
             b.tvPlot.text = record.plot
         }
         parseHexColor(record.posterColor)?.let {
@@ -181,34 +230,56 @@ class DetailActivity : ComponentActivity() {
         }
         val density = resources.displayMetrics.density
         val widthPx = resources.displayMetrics.widthPixels.coerceAtMost(1280)
-        ImageLoader.load(
-            b.imgBanner,
-            record.bannerUrl.ifBlank { record.posterUrl },
-            widthPx,
-            (160 * density).toInt(),
-        )
+        if (record.bannerUrl.isNotBlank()) {
+            b.imgBanner.visibility = View.VISIBLE
+            ImageLoader.load(
+                b.imgBanner,
+                record.bannerUrl,
+                widthPx,
+                (96 * density).toInt(),
+            )
+        } else {
+            // Desktop only assigns the banner <img> when bannerUrl exists; otherwise the
+            // gradient placeholder remains without loading the poster as a fallback.
+            ImageLoader.cancel(b.imgBanner)
+            b.imgBanner.setImageDrawable(null)
+            b.imgBanner.visibility = View.GONE
+        }
         ImageLoader.load(
             b.imgPoster,
             record.posterUrl,
-            (86 * density).toInt(),
-            (120 * density).toInt(),
+            (64 * density).toInt(),
+            (88 * density).toInt(),
         )
     }
 
-    /** Two editions only when the anime exists both dubbed (ita) and in another language. */
-    private fun setupEditions() {
-        val langs = record.languages
-        val hasIta = langs.any { it == "ita" }
-        val other = if (langs.any { it == "jpn" }) "jpn" else langs.firstOrNull { it != "ita" }
-        val options = ArrayList<String>()
-        if (hasIta) options.add("ita")
-        if (other != null) options.add(other)
-        editionOptions = if (options.size > 1) options else emptyList()
-        edition = editionOptions.firstOrNull()
-        val showChips = editionOptions.size > 1
+    // ------------------------------------------------------------------ // EDITIONS
+
+    /**
+     * Desktop derives editions from every episode video language (`ita` first when present,
+     * otherwise the first non-ita). `showChips` is true whenever more than one exists.
+     */
+    private fun applyEditions(languages: List<String>, preserveCurrent: Boolean, fromEpisodes: Boolean) {
+        val setup = DetailControls.editionSetup(languages, edition, preserveCurrent)
+        editionOptions = setup.options
+        edition = setup.selected
+        if (fromEpisodes) editionsFromEpisodes = true
+        val showChips = setup.showChips
         b.chipEditionDub.visibility = if (showChips) View.VISIBLE else View.GONE
         b.chipEditionSub.visibility = if (showChips) View.VISIBLE else View.GONE
         updateEditionChips()
+    }
+
+    private fun updateEditionsFromEpisodes() {
+        val languages = ArrayList<String>()
+        for (episode in episodes) {
+            for (video in episode.videos) {
+                if (video.language.isNotBlank()) languages.add(video.language.lowercase(Locale.ROOT))
+            }
+        }
+        // The first derivation from episodes ignores the archive-language placeholder;
+        // later refreshes keep the edition the user selected when it still exists.
+        applyEditions(languages, preserveCurrent = editionsFromEpisodes, fromEpisodes = true)
     }
 
     private fun updateEditionChips() {
@@ -217,24 +288,160 @@ class DetailActivity : ComponentActivity() {
     }
 
     private fun selectEdition(language: String?) {
+        if (language == null || language !in editionOptions) return
         edition = language
         updateEditionChips()
         renderEpisodes()
         b.rvEpisodes.post { b.rvEpisodes.getChildAt(0)?.requestFocus() }
     }
 
+    // ------------------------------------------------------------------ // SEASONS
+
+    private fun loadSeasonStrip() {
+        val anilistId = record.anilistId ?: 0L
+        val token = ++seasonLoadToken
+        seasonRecords = emptyList()
+        b.seasonTrack.removeAllViews()
+        if (anilistId <= 0L) {
+            b.seasonSection.visibility = View.GONE
+            return
+        }
+        b.seasonSection.visibility = View.VISIBLE
+        b.tvSeasonStatus.text = "Caricamento stagioni…"
+        lifecycleScope.launch {
+            val related = try {
+                AniListApi.animeSeasons(anilistId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (token != seasonLoadToken) return@launch
+                b.tvSeasonStatus.text = "Stagioni non disponibili"
+                b.seasonTrack.removeAllViews()
+                return@launch
+            }
+            if (token != seasonLoadToken) return@launch
+            if (related.isEmpty()) {
+                b.seasonSection.visibility = View.GONE
+                return@launch
+            }
+            renderSeasonStrip(related)
+        }
+    }
+
+    private fun renderSeasonStrip(related: List<AnimeSeason>) {
+        seasonRecords = DetailControls.orderSeasons(record, related)
+        b.tvSeasonStatus.text = ""
+        b.seasonTrack.removeAllViews()
+        val density = resources.displayMetrics.density
+        for ((index, season) in seasonRecords.withIndex()) {
+            val label = if (season.current) "Stai guardando" else "Stagione ${index + 1}"
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ContextCompat.getDrawable(this@DetailActivity, R.drawable.bg_season_card)
+                isSelected = season.current
+                setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+                contentDescription = "$label · ${season.title}" +
+                    if (season.year > 0) " · ${season.year}" else ""
+                if (!season.current) {
+                    isFocusable = true
+                    isClickable = true
+                    tvFocus(1.04f, false)
+                    setOnClickListener { openSeason(season) }
+                } else {
+                    isFocusable = false
+                    isClickable = false
+                }
+            }
+            val labelView = TextView(this).apply {
+                text = label.uppercase(Locale.ITALIAN)
+                textSize = 9f
+                setTextColor(0xFFFF829C.toInt())
+                setTypeface(typeface, Typeface.BOLD)
+                letterSpacing = 0.06f
+                maxLines = 1
+            }
+            val titleView = TextView(this).apply {
+                text = season.title
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.text))
+                setTypeface(typeface, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            card.addView(labelView)
+            card.addView(titleView)
+            if (season.year > 0) {
+                val yearView = TextView(this).apply {
+                    text = season.year.toString()
+                    textSize = 10f
+                    setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.muted))
+                }
+                card.addView(yearView)
+            }
+            val lp = LinearLayout.LayoutParams(
+                (200 * density).toInt(),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = (8 * density).toInt() }
+            b.seasonTrack.addView(card, lp)
+        }
+    }
+
+    private fun scrollSeasons(direction: Int) {
+        val step = maxOf(b.seasonScroll.width * 0.75f, 240f * resources.displayMetrics.density).toInt()
+        b.seasonScroll.smoothScrollBy(direction * step, 0)
+    }
+
+    private fun openSeason(season: SeasonEntry) {
+        val title = season.title.trim()
+        if (title.isEmpty()) {
+            Toast.makeText(this, "Questa stagione non è presente nel catalogo", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val page = try {
+                AnimeUnityApi.archive(query = title, page = 1)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@DetailActivity,
+                    "Impossibile aprire la stagione: ${e.message?.takeIf { it.isNotBlank() } ?: "errore di rete"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+                return@launch
+            }
+            val items = page.items
+            val wantedMalId = season.malId ?: 0L
+            val byMalId = if (wantedMalId > 0L) items.firstOrNull { it.malId == wantedMalId } else null
+            val match = byMalId ?: items.firstOrNull { it.title.trim().equals(title, ignoreCase = true) }
+            if (match == null) {
+                Toast.makeText(
+                    this@DetailActivity,
+                    "Questa stagione non è presente nel catalogo",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            startActivity(
+                Intent(this@DetailActivity, DetailActivity::class.java)
+                    .putExtra(EXTRA_RECORD, match.toJson())
+            )
+            finish()
+        }
+    }
+
     // ------------------------------------------------------------------ // EPISODES
 
     private fun loadEpisodes() {
         b.errorBox.visibility = View.GONE
-        b.tvDetailStatus.text = "caricamento episodi…"
+        b.tvDetailStatus.text = "Caricamento episodi…"
         lifecycleScope.launch {
             val cached = withContext(Dispatchers.IO) {
                 runCatching { EpisodeCache.load(record.id) }.getOrNull()
             }
             if (cached != null && cached.blocks.isNotEmpty()) {
                 episodeEntry = cached
-                renderEntry(cached, append = false)
+                renderEntry(cached)
             }
             revalidate(cached)
         }
@@ -252,13 +459,14 @@ class DetailActivity : ComponentActivity() {
             revalidating = false
             if (cached != null && cached.blocks.isNotEmpty()) {
                 episodeEntry = cached
-                renderEntry(cached, append = false)
+                renderEntry(cached)
                 b.tvDetailStatus.text = "offline · dati in cache"
             } else {
                 episodes = emptyList()
                 episodeEntry = null
-                adapter.submit(emptyList())
-                b.tvEpisodesLabel.text = "Episodi"
+                adapter.submitCells(emptyList())
+                b.tvEpisodeSummary.text = ""
+                b.tvEpisodeEmpty.visibility = View.GONE
                 b.tvDetailStatus.text = ""
                 showError("Impossibile caricare gli episodi.\n${e.message ?: "Errore di rete"}") { loadEpisodes() }
             }
@@ -266,9 +474,9 @@ class DetailActivity : ComponentActivity() {
         }
         revalidating = false
         episodeEntry = result.entry
-        renderEntry(result.entry, append = false)
+        renderEntry(result.entry)
         if (result.tailFailed) {
-            b.tvDetailStatus.text = "aggiornamento non riuscito · riapri la scheda per riprovare"
+            b.tvDetailStatus.text = "altri episodi non caricati · scorri per riprovare"
         }
     }
 
@@ -290,52 +498,62 @@ class DetailActivity : ComponentActivity() {
             }
             loadingMore = false
             episodeEntry = updated
-            renderEntry(updated, append = true)
+            renderEntry(updated)
         }
     }
 
-    private fun renderEntry(entry: EpisodeCacheEntry, append: Boolean) {
-        episodes = EpisodeCachePolicy.episodes(entry)
-        renderEpisodes(append)
+    private fun renderEntry(entry: EpisodeCacheEntry) {
+        val nextEpisodes = EpisodeCachePolicy.episodes(entry)
+        val changed = nextEpisodes != episodes
+        episodes = nextEpisodes
+        if (changed && episodes.isNotEmpty()) updateEditionsFromEpisodes()
+        renderEpisodes()
     }
 
-    private fun renderEpisodes(append: Boolean = false) {
+    private fun renderEpisodes() {
         if (episodes.isEmpty()) {
-            b.tvEpisodesLabel.text = "Episodi"
+            b.tvEpisodeSummary.text = ""
+            adapter.submitCells(emptyList())
+            b.tvEpisodeEmpty.visibility = View.GONE
             b.tvDetailStatus.text = ""
             showError("Nessun episodio disponibile per questo anime.") { loadEpisodes() }
             return
         }
-        var pairs = episodes.mapNotNull { ep -> ep.trackFor(edition)?.let { ep to it } }
-        if (pairs.isEmpty() && edition != null) {
-            // The chosen edition's language never appears on the tracks: keep the episodes.
-            edition = null
-            updateEditionChips()
-            pairs = episodes.mapNotNull { ep -> ep.trackFor(null)?.let { ep to it } }
+        if (!editionsFromEpisodes) updateEditionsFromEpisodes()
+        val watched = WatchStore.watchedEpisodeIdSet()
+        val watchedCount = episodes.count { it.id in watched }
+        val total = episodeEntry?.total ?: 0
+        b.tvEpisodeSummary.text = DetailControls.episodeSummary(episodes.size, total)
+        val remainingCount = (episodes.size - watchedCount).coerceAtLeast(0)
+        b.chipEpAll.text = "Tutti · ${episodes.size}"
+        b.chipEpWatched.text = "Visti · $watchedCount"
+        b.chipEpUnwatched.text = "Da guardare · $remainingCount"
+        updateEpisodeFilterSelection()
+
+        val cells = ArrayList<Pair<Episode, VideoTrack?>>()
+        for (episode in episodes) {
+            val isWatched = episode.id in watched
+            if (!DetailControls.matchesEpisode(episode.number, isWatched, episodeFilter, episodeQuery)) continue
+            cells.add(episode to episode.trackFor(edition))
         }
+        adapter.submitCells(cells)
+        b.tvEpisodeEmpty.visibility = if (cells.isEmpty()) View.VISIBLE else View.GONE
         b.errorBox.visibility = View.GONE
-        if (append) {
-            val existing = adapter.current()
-            if (pairs.size > existing.size && pairs.subList(0, existing.size) == existing) {
-                adapter.append(pairs.subList(existing.size, pairs.size))
-            } else {
-                adapter.submit(pairs)
-            }
-        } else {
-            adapter.submit(pairs)
-        }
-        b.tvEpisodesLabel.text = "Episodi (${pairs.size})"
+        b.tvEpisodesLabel.text = "Episodi"
         val hasMore = episodeEntry?.let { EpisodeCachePolicy.nextBlockStart(it) != null } == true
-        val editionLabel = when {
-            editionOptions.size > 1 && edition == "ita" -> "edizione doppiata"
-            editionOptions.size > 1 && edition != null -> "edizione sottotitolata"
-            else -> ""
-        }
-        b.tvDetailStatus.text = when {
-            hasMore && editionLabel.isNotEmpty() -> "$editionLabel · scorri per altri"
-            hasMore -> "scorri per altri episodi"
-            else -> editionLabel
-        }
+        b.tvDetailStatus.text = if (hasMore) "scorri per altri episodi" else ""
+    }
+
+    private fun setEpisodeFilter(filter: EpisodeFilter) {
+        episodeFilter = filter
+        updateEpisodeFilterSelection()
+        if (episodes.isNotEmpty()) renderEpisodes()
+    }
+
+    private fun updateEpisodeFilterSelection() {
+        b.chipEpAll.isSelected = episodeFilter == EpisodeFilter.ALL
+        b.chipEpUnwatched.isSelected = episodeFilter == EpisodeFilter.UNWATCHED
+        b.chipEpWatched.isSelected = episodeFilter == EpisodeFilter.WATCHED
     }
 
     private fun showError(message: String, retry: () -> Unit) {
@@ -443,29 +661,88 @@ class DetailActivity : ComponentActivity() {
                 language = track.language,
                 positionMs = 0L,
                 malId = record.malId ?: 0L,
+                recordJson = record.toJson(),
             )
             startActivity(request.toIntent(this@DetailActivity))
         }
     }
 
-    /** "Guarda ora": resumes this anime if in progress, otherwise starts the first unwatched episode. */
+    /**
+     * "Guarda ora": resumes this anime if in progress, otherwise picks the first unwatched
+     * episode. The watched ids are snapshotted once (no JSON parsing per episode) and the
+     * search covers the whole cached episode list. When every cached episode is already
+     * watched, the next missing blocks are fetched before choosing, so long series do not
+     * fall back to episode 1 while later episodes are still unwatched on the server.
+     */
     private fun startWatching() {
+        if (busy) return
         val inProgress = WatchStore.continueEntries().firstOrNull { it.animeId == record.id }
         if (inProgress != null) {
             ResumeHelper.resume(this, inProgress)
             return
         }
-        val pairs = adapter.current()
-        if (pairs.isEmpty()) {
-            if (episodes.isEmpty()) retryAction?.invoke()
+        val watched = WatchStore.watchedEpisodeIdSet()
+        val cachedPick = EpisodeSequence.firstUnwatched(episodes, edition, watched)
+        if (cachedPick != null) {
+            onEpisodeClick(cachedPick.episode, cachedPick.track)
             return
         }
-        val pick = pairs.firstOrNull { !WatchStore.isWatched(it.first.id) } ?: pairs.first()
-        onEpisodeClick(pick.first, pick.second)
+        val entry = episodeEntry
+        val nextStart = entry?.let { EpisodeCachePolicy.nextBlockStart(it) }
+        if (entry == null || nextStart == null) {
+            if (episodes.isEmpty()) {
+                retryAction?.invoke()
+            } else {
+                // Every known episode is watched: restart from the first playable one.
+                val first = EpisodeSequence.playablePairs(episodes, edition).firstOrNull()
+                if (first != null) onEpisodeClick(first.episode, first.track) else retryAction?.invoke()
+            }
+            return
+        }
+
+        busy = true
+        showOverlay("Cerco il prossimo episodio…")
+        lifecycleScope.launch {
+            var currentEntry: EpisodeCacheEntry? = entry
+            var chosen: PlayableEpisode? = null
+            var guard = 0
+            while (currentEntry != null && guard++ < MAX_BLOCKS_FOR_NEXT_UNWATCHED) {
+                val start = EpisodeCachePolicy.nextBlockStart(currentEntry) ?: break
+                val updated = try {
+                    EpisodeRepository.loadBlock(record.id, start)
+                } catch (e: CancellationException) {
+                    busy = false
+                    throw e
+                } catch (e: Exception) {
+                    hideOverlay()
+                    busy = false
+                    Toast.makeText(
+                        this@DetailActivity,
+                        "Impossibile caricare gli episodi successivi: ${e.message ?: "errore di rete"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@launch
+                }
+                currentEntry = updated
+                episodeEntry = updated
+                renderEntry(updated)
+                chosen = EpisodeSequence.firstUnwatched(episodes, edition, watched)
+                if (chosen != null) break
+            }
+            hideOverlay()
+            busy = false
+            val pick = chosen ?: EpisodeSequence.playablePairs(episodes, edition).firstOrNull()
+            if (pick != null) {
+                onEpisodeClick(pick.episode, pick.track)
+            } else {
+                retryAction?.invoke()
+            }
+        }
     }
 
     companion object {
         const val EXTRA_RECORD = "record"
         private const val EPISODE_PREFETCH = 12
+        private const val MAX_BLOCKS_FOR_NEXT_UNWATCHED = 20
     }
 }

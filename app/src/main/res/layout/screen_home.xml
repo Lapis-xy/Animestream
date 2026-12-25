@@ -14,7 +14,7 @@
         android:orientation="vertical"
         android:paddingBottom="32dp">
 
-        <!-- FULL-BLEED ANIMETV-STYLE HERO -->
+        <!-- FULL-BLEED HERO -->
         <FrameLayout
             android:id="@+id/heroFrame"
             android:layout_width="match_parent"
@@ -40,7 +40,7 @@
                 android:layout_height="match_parent"
                 android:background="@drawable/gradient_hero" />
 
-            <!-- Hero text + green CTA + inline rating/meta. -->
+            <!-- Hero text + hunger-games style CTA pair + inline rating/meta. -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -51,9 +51,21 @@
                 android:paddingBottom="28dp">
 
                 <TextView
+                    android:id="@+id/tvHeroKicker"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.18"
+                    android:text="SELEZIONE DEL MOMENTO"
+                    android:textColor="#FF8AA2"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
                     android:id="@+id/tvHeroTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:layout_marginEnd="260dp"
                     android:ellipsize="end"
                     android:fontFamily="sans-serif"
@@ -61,29 +73,37 @@
                     android:shadowColor="#CC000000"
                     android:shadowDy="2"
                     android:shadowRadius="8"
+                    android:text="Caricamento…"
                     android:textColor="#FFFFFF"
                     android:textSize="34sp"
                     android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/heroGenresContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal" />
 
                 <TextView
                     android:id="@+id/tvHeroPlot"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="9dp"
                     android:layout_marginEnd="300dp"
                     android:ellipsize="end"
                     android:lineSpacingExtra="3dp"
-                    android:maxLines="4"
+                    android:maxLines="3"
                     android:shadowColor="#AA000000"
                     android:shadowDy="1"
                     android:shadowRadius="4"
-                    android:textColor="#E2E8F0"
+                    android:textColor="#D0D2DB"
                     android:textSize="14sp" />
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
+                    android:layout_marginTop="15dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -96,8 +116,27 @@
                         android:paddingTop="10dp"
                         android:paddingRight="24dp"
                         android:paddingBottom="10dp"
-                        android:text="Guarda ora  ▶"
+                        android:text="▶  Guarda ora"
                         android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnHeroAddToList"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:background="@drawable/bg_hero_secondary"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:paddingLeft="17dp"
+                        android:paddingTop="10dp"
+                        android:paddingRight="17dp"
+                        android:paddingBottom="10dp"
+                        android:text="＋  Aggiungi alla lista"
+                        android:textColor="#F1F5F9"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -128,7 +167,41 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Carousel page indicator dots at bottom-right (like AnimeTV Fork). -->
+            <TextView
+                android:id="@+id/btnHeroPrev"
+                android:layout_width="38dp"
+                android:layout_height="48dp"
+                android:layout_gravity="start|center_vertical"
+                android:layout_marginStart="14dp"
+                android:layout_marginBottom="24dp"
+                android:background="@drawable/bg_hero_arrow"
+                android:clickable="true"
+                android:contentDescription="Titolo precedente"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnHeroNext"
+                android:layout_width="38dp"
+                android:layout_height="48dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="14dp"
+                android:layout_marginBottom="24dp"
+                android:background="@drawable/bg_hero_arrow"
+                android:clickable="true"
+                android:contentDescription="Titolo successivo"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="›"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <!-- Carousel page indicator dots at bottom-right (clickable/focusable). -->
             <LinearLayout
                 android:id="@+id/heroDotsContainer"
                 android:layout_width="wrap_content"
@@ -145,6 +218,7 @@
             android:id="@+id/rowContinue"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -172,15 +246,57 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvContinue"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:clipChildren="false"
-                android:clipToPadding="false"
-                android:paddingLeft="32dp"
-                android:paddingRight="32dp"
-                android:paddingBottom="6dp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="24dp"
+                android:paddingRight="24dp">
+
+                <TextView
+                    android:id="@+id/btnContinuePrev"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/bg_row_arrow"
+                    android:clickable="true"
+                    android:contentDescription="Scorri a sinistra"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="‹"
+                    android:textColor="@color/text"
+                    android:textSize="24sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvContinue"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:paddingBottom="6dp" />
+
+                <TextView
+                    android:id="@+id/btnContinueNext"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_row_arrow"
+                    android:clickable="true"
+                    android:contentDescription="Scorri a destra"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="›"
+                    android:textColor="@color/text"
+                    android:textSize="24sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- RIGHE CARICATE DALLA RETE -->

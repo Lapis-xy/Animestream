@@ -21,6 +21,20 @@ object EpisodeSequence {
         val track = next.trackFor(language) ?: next.trackFor(null) ?: next.videos.firstOrNull() ?: return null
         return PlayableEpisode(next, track)
     }
+
+    /**
+     * Pairs every episode with its track for [edition]; when that edition is absent from
+     * every episode, falls back to the default language preference (same rule as the grid).
+     */
+    fun playablePairs(episodes: List<Episode>, edition: String?): List<PlayableEpisode> {
+        val selected = episodes.mapNotNull { ep -> ep.trackFor(edition)?.let { PlayableEpisode(ep, it) } }
+        if (selected.isNotEmpty() || edition == null) return selected
+        return episodes.mapNotNull { ep -> ep.trackFor(null)?.let { PlayableEpisode(ep, it) } }
+    }
+
+    /** First episode not in [watchedIds] that has a playable track for the current edition. */
+    fun firstUnwatched(episodes: List<Episode>, edition: String?, watchedIds: Set<Long>): PlayableEpisode? =
+        playablePairs(episodes, edition).firstOrNull { it.episode.id !in watchedIds }
 }
 
 /**

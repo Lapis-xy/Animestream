@@ -1,17 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/tvEp"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="52dp"
+    android:layout_height="wrap_content"
     android:layout_margin="5dp"
     android:background="@drawable/bg_episode"
     android:clickable="true"
-    android:ellipsize="end"
     android:focusable="true"
-    android:fontFamily="sans-serif-medium"
     android:gravity="center"
-    android:maxLines="1"
-    android:paddingLeft="6dp"
-    android:paddingRight="6dp"
-    android:textColor="@color/episode_text"
-    android:textSize="14sp" />
+    android:minHeight="72dp"
+    android:orientation="vertical"
+    android:paddingLeft="4dp"
+    android:paddingTop="5dp"
+    android:paddingRight="4dp"
+    android:paddingBottom="5dp">
+
+    <TextView
+        android:id="@+id/tvEpNum"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif"
+        android:maxLines="1"
+        android:textColor="@color/text"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvEpState"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/muted"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/tvEpLang"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:ellipsize="end"
+        android:fontFamily="monospace"
+        android:maxLines="1"
+        android:textColor="#B9C6D6"
+        android:textSize="9sp" />
+</LinearLayout>

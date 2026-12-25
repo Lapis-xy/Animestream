@@ -38,15 +38,17 @@ data class AnimeRecord(
         else -> type.uppercase()
     }
 
-    fun metaLine(): String {
+    fun metaLine(includeScore: Boolean = true): String {
         val parts = ArrayList<String>()
         typeLabel().takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         when {
-            statuses.any { it == "ongoing" } -> parts.add("In corso")
-            statuses.any { it == "completed" } -> parts.add("Concluso")
+            statuses.any { it.equals("ongoing", ignoreCase = true) } -> parts.add("In corso")
+            statuses.any { it.equals("completed", ignoreCase = true) } -> parts.add("Concluso")
         }
         year.takeIf { it.isNotBlank() }?.let { parts.add(it) }
-        score.takeIf { it.isNotBlank() && it != "0" }?.let { parts.add("★ $it") }
+        if (includeScore) {
+            score.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { parts.add("★ $it") }
+        }
         if (episodeCount > 0) parts.add("$episodeCount ep")
         if (dubbed) parts.add("DUB")
         return parts.joinToString("  ·  ")
@@ -156,3 +158,21 @@ data class ResolvedStream(val url: String, val quality: Int, val expiresAtSec: L
 data class ArchivePage(val items: List<AnimeRecord>, val currentPage: Int, val lastPage: Int, val total: Int)
 
 data class EpisodePage(val episodes: List<Episode>, val tabSize: Int, val total: Int)
+
+/** One related season returned by AniList's `relations` edge. */
+data class AnimeSeason(
+    val id: Long,
+    val malId: Long?,
+    val title: String,
+    val relationType: String,
+    val seasonYear: Int,
+    val format: String,
+    val depth: Int = 0,
+)
+
+data class StreamProbeResult(
+    val ok: Boolean,
+    val status: Int,
+    val contentType: String,
+    val error: String = "",
+)

@@ -59,6 +59,23 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
             chip.tvFocus(1.05f, false)
             chip.setOnClickListener { selectSkipMode(mode) }
         }
+        b.chipVolumeBoost.tvFocus(1.05f, false)
+        b.chipVolumeBoost.setOnClickListener {
+            WatchStore.setVolumeBoostEnabled(!WatchStore.volumeBoostEnabled())
+            refreshVolumeBoost()
+        }
+        b.chipNextManual.tvFocus(1.05f, false)
+        b.chipNextManual.setOnClickListener { selectAutoPlayNext(false) }
+        b.chipNextAuto.tvFocus(1.05f, false)
+        b.chipNextAuto.setOnClickListener { selectAutoPlayNext(true) }
+        b.chipNextAtEndingStart.tvFocus(1.05f, false)
+        b.chipNextAtEndingStart.setOnClickListener {
+            selectAutoNextTiming(WatchStore.AUTO_NEXT_ENDING_START)
+        }
+        b.chipNextAtEndingEnd.tvFocus(1.05f, false)
+        b.chipNextAtEndingEnd.setOnClickListener {
+            selectAutoNextTiming(WatchStore.AUTO_NEXT_ENDING_END)
+        }
         b.chipSkipEd.tvFocus(1.05f, false)
         b.chipSkipRecap.tvFocus(1.05f, false)
         b.chipSkipEd.setOnClickListener {
@@ -142,6 +159,38 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
         b.chipSkipRecap.text = if (includeRecap) "Recap: On" else "Recap: Off"
     }
 
+    private fun selectAutoPlayNext(enabled: Boolean) {
+        WatchStore.setAutoPlayNext(enabled)
+        refreshNextEpisodeChips()
+    }
+
+    private fun selectAutoNextTiming(timing: String) {
+        WatchStore.setAutoNextTiming(timing)
+        refreshNextEpisodeChips()
+    }
+
+    private fun refreshNextEpisodeChips() {
+        val automatic = WatchStore.autoPlayNext()
+        b.chipNextManual.isSelected = !automatic
+        b.chipNextAuto.isSelected = automatic
+        val timing = WatchStore.autoNextTiming()
+        b.chipNextAtEndingStart.isSelected = timing == WatchStore.AUTO_NEXT_ENDING_START
+        b.chipNextAtEndingEnd.isSelected = timing != WatchStore.AUTO_NEXT_ENDING_START
+    }
+
+    private fun refreshVolumeBoost() {
+        val enabled = WatchStore.volumeBoostEnabled()
+        b.chipVolumeBoost.isSelected = enabled
+        b.chipVolumeBoost.text = if (enabled) "Boost 150%: On" else "Boost 150%: Off"
+    }
+
+    private fun refreshWatchState() {
+        refreshChips()
+        refreshVolumeBoost()
+        refreshNextEpisodeChips()
+        refreshSkipChips()
+    }
+
     private fun refreshAvatarPreview() {
         val avatar = AvatarStore.loadCircularBitmap(activity)
         if (avatar != null) {
@@ -172,9 +221,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                     }
                     1 -> promptAvatarUrl()
                     2 -> {
-                        AvatarStore.clear(activity)
-                        SyncManager.markDirty()
-                        SyncManager.requestSync()
+                        if (AvatarStore.clear(activity)) SyncManager.markAvatarChanged()
                         refreshAvatarPreview()
                         activity.refreshAccountChip()
                         Toast.makeText(activity, "Immagine profilo rimossa", Toast.LENGTH_SHORT).show()
@@ -207,8 +254,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                 activity.lifecycleScope.launch {
                     val ok = AvatarStore.saveFromUrl(activity, url)
                     if (ok) {
-                        SyncManager.markDirty()
-                        SyncManager.requestSync()
+                        SyncManager.markAvatarChanged()
                         refreshAvatarPreview()
                         activity.refreshAccountChip()
                         Toast.makeText(activity, "Immagine profilo aggiornata", Toast.LENGTH_SHORT).show()
@@ -376,7 +422,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
                         Toast.makeText(activity, "Login non riuscito: ${result.message}", Toast.LENGTH_LONG).show()
                         return@launch
                     }
-                    is DeviceTokenResult.Pending -> if (result.slowDown) intervalMs += 5_000L
+                    is DeviceTokenResult.Pending -> if (result.slowDown) intervalMs += 5000L
                     null -> Unit
                 }
             }
@@ -464,8 +510,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
     }
 
     override fun onShown() {
-        refreshChips()
-        refreshSkipChips()
+        refreshWatchState()
         refreshAccount()
     }
 

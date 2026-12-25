@@ -74,7 +74,10 @@ class CompositeTrustManager(private val managers: List<X509TrustManager>) : X509
 /**
  * Shared legacy TLS setup for Android 5.0–6.0 (Fire OS 5 is API 22):
  *  - installs Conscrypt when available so the TLS stack understands modern protocols/ciphers;
- *  - trusts both the system roots and the bundled ISRG Root X1 (Let's Encrypt, missing on API 22);
+ *  - trusts both the system roots and the bundled modern roots, because the trust store of
+ *    Android 5.1 predates them: ISRG Root X1/X2 (Let's Encrypt, portal and images),
+ *    Sectigo Public Server Authentication Root R46 (the vix-content.net video CDN) and
+ *    GTS Root R4 (AniList trailers, cross-signed by GlobalSign today);
  *  - forces TLS 1.2+ on every socket, because the platform leaves it off by default for clients.
  *
  * The resulting [SSLSocketFactory] and [X509TrustManager] are used by the single OkHttp client
@@ -84,20 +87,41 @@ object LegacyTls {
 
     private const val TAG = "LegacyTls"
 
+    /** Modern roots missing from the Android 5.1 store that the live chains rely on. */
+    private val BUNDLED_ROOTS = intArrayOf(
+        R.raw.isrg_root_x1,
+        R.raw.isrg_root_x2,
+        R.raw.sectigo_r46,
+        R.raw.gts_root_r4,
+    )
+
+    @Volatile
+    private var appContext: Context? = null
+
     @Volatile
     private var socketFactory: SSLSocketFactory? = null
 
     @Volatile
     private var trustManager: X509TrustManager? = null
 
+    /**
+     * Cheap, main-thread-safe registration of the application context. It does not parse
+     * certificates or install Conscrypt: the actual TLS stack is built on an IO thread by
+     * [warmUp] or lazily at the first network client use.
+     */
+    fun install(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** Builds the SSLContext/Conscrypt stack on the calling thread. Call from an IO thread. */
+    fun warmUp() {
+        ensureBuilt()
+    }
+
+    /** Eager variant kept for callers/tests that want the stack ready immediately. */
     fun init(context: Context) {
-        if (socketFactory != null && trustManager != null) return
-        synchronized(this) {
-            if (socketFactory != null && trustManager != null) return
-            val built = build(context.applicationContext)
-            socketFactory = built.first
-            trustManager = built.second
-        }
+        install(context)
+        ensureBuilt()
     }
 
     fun socketFactory(): SSLSocketFactory {
@@ -114,7 +138,7 @@ object LegacyTls {
         if (socketFactory == null || trustManager == null) {
             synchronized(this) {
                 if (socketFactory == null || trustManager == null) {
-                    val built = build(null)
+                    val built = build(appContext)
                     socketFactory = built.first
                     trustManager = built.second
                 }
@@ -166,10 +190,18 @@ object LegacyTls {
     }
 
     private fun bundledRootTrustManager(context: Context): X509TrustManager? {
-        val certs = context.resources.openRawResource(R.raw.isrg_root_x1).use { input ->
-            val factory = CertificateFactory.getInstance("X.509")
-            factory.generateCertificates(ByteArrayInputStream(input.readBytes()))
-        }.filterIsInstance<X509Certificate>()
+        val parser = CertificateFactory.getInstance("X.509")
+        val certs = ArrayList<X509Certificate>()
+        for (resId in BUNDLED_ROOTS) {
+            runCatching {
+                context.resources.openRawResource(resId).use { input ->
+                    certs.addAll(
+                        parser.generateCertificates(ByteArrayInputStream(input.readBytes()))
+                            .filterIsInstance<X509Certificate>()
+                    )
+                }
+            }
+        }
         if (certs.isEmpty()) return null
         val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
             load(null)

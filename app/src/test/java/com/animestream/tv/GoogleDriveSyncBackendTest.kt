@@ -35,13 +35,13 @@ class GoogleDriveSyncBackendTest {
             val backend = backendFor(server, now)
             server.enqueue(
                 MockResponse().setBody(
-                    """{"device_code":"dev-1","user_code":"ABCD-EFGH","verification_uri_complete":"https://www.google.com/device?user_code=ABCD-EFGH","verification_url":"https://www.google.com/device","expires_in":1800,"interval":5}"""
+                    """{"device_code":"dev-1","user_code":"ABCD-EFGH","verification_url":"https://www.google.com/device","expires_in":1800,"interval":5}"""
                 )
             )
             val challenge = backend.requestDeviceCode()
             assertEquals("dev-1", challenge.deviceCode)
             assertEquals("ABCD-EFGH", challenge.userCode)
-            assertEquals("https://www.google.com/device?user_code=ABCD-EFGH", challenge.verificationUrl)
+            assertEquals("https://www.google.com/device", challenge.verificationUrl)
             assertEquals(1800, challenge.expiresInSec)
             assertEquals(5, challenge.intervalSec)
             val codeRequest = server.takeRequest()
@@ -60,8 +60,8 @@ class GoogleDriveSyncBackendTest {
             assertTrue(pollBody.contains("device_code=dev-1"))
             assertTrue(pollBody.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"))
 
-            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"slow_down"}"""))
-            assertEquals(DeviceTokenResult.Pending(slowDown = true), backend.pollDeviceToken("dev-1"))
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"authorization_pending"}"""))
+            assertEquals(DeviceTokenResult.Pending(), backend.pollDeviceToken("dev-1"))
             server.takeRequest()
 
             server.enqueue(
@@ -141,6 +141,30 @@ class GoogleDriveSyncBackendTest {
             }
             assertNotNull(scopeError)
             assertTrue(scopeError!!.message!!.contains("Invalid device flow scope"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun verificationUriCompleteWinsAndSlowDownIsDistinctFromPending(): Unit = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val backend = backendFor(server)
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"device_code":"dev-2","user_code":"WXYZ","verification_uri_complete":"https://www.google.com/device?user_code=WXYZ","verification_url":"https://legacy/device","verification_uri":"https://fallback/device","expires_in":600,"interval":5}"""
+                )
+            )
+            val challenge = backend.requestDeviceCode()
+            assertEquals("https://www.google.com/device?user_code=WXYZ", challenge.verificationUrl)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"slow_down"}"""))
+            val slow = backend.pollDeviceToken("dev-2")
+            assertEquals(DeviceTokenResult.Pending(slowDown = true), slow)
+            server.takeRequest()
         } finally {
             server.shutdown()
         }

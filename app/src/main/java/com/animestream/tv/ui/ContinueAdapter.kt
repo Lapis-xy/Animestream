@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.R
 import com.animestream.tv.data.ContinueEntry
@@ -32,17 +33,32 @@ class ContinueAdapter(
         set(value) {
             if (field != value) {
                 field = value
-                notifyDataSetChanged()
+                // Rebind visible cells without a full notifyDataSetChanged.
+                notifyItemRangeChanged(0, items.size)
             }
         }
 
+    /** Replaces the list with DiffUtil notifications, preserving focus on the row. */
     fun submit(list: List<ContinueEntry>) {
+        val old = items.toList()
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = old.size
+            override fun getNewListSize(): Int = items.size
+            override fun areItemsTheSame(oldPosition: Int, newPosition: Int): Boolean =
+                old[oldPosition].episodeId == items[newPosition].episodeId
+            override fun areContentsTheSame(oldPosition: Int, newPosition: Int): Boolean =
+                old[oldPosition] == items[newPosition]
+        }, false)
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun getItemCount(): Int = items.size
+
+    fun itemCountNow(): Int = items.size
+
+    fun findPosition(episodeId: Long): Int = items.indexOfFirst { it.episodeId == episodeId }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val b = ItemContinueCardBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -77,8 +93,11 @@ class ContinueAdapter(
         val ctx = b.root.context
         val density = ctx.resources.displayMetrics.density
 
+        b.root.tag = entry.episodeId
         b.root.setBackgroundResource(if (removeMode) R.drawable.bg_continue_remove else R.drawable.bg_continue)
-        b.btnRemoveCard.text = if (removeMode) "Rimuovi ✕" else "✕"
+        val removeLabel = if (removeMode) "Rimuovi episodio" else "Rimuovi dai progressi"
+        b.btnRemoveCard.text = if (removeMode) "✕  Rimuovi" else "✕"
+        b.btnRemoveCard.contentDescription = removeLabel
         b.btnRemoveCard.setTextColor(
             ContextCompat.getColor(ctx, if (removeMode) R.color.danger else R.color.text_soft)
         )

@@ -1,5 +1,6 @@
 package com.animestream.tv.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -7,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 /**
  * Client for AnimeUnity's public JSON API.
@@ -51,6 +53,9 @@ object AnimeUnityApi {
     )
 
     val baseUrl: String get() = DOMAINS[domainIndex]
+
+    /** An HTTP failure carrying the status code so callers can decide whether to retry. */
+    class ApiHttpException(message: String, val status: Int) : IOException(message)
 
     private class HttpResult(
         val code: Int,
@@ -124,15 +129,99 @@ object AnimeUnityApi {
             AnimeUnityParser.parseResolvedLocation(absolute, quality)
                 ?: throw IOException("Risposta di redirect non valida")
         } else {
-            throw IOException("Risoluzione non riuscita (HTTP ${result.code})")
+            throw ApiHttpException("Risoluzione non riuscita (HTTP ${result.code})", result.code)
         }
+    }
+
+    /**
+     * Small range GET against the signed CDN edge. Some edges answer 503 even though the
+     * signed URL is valid; probing lets the player/resolver retry a fresh resolve.
+     */
+    suspend fun probeStream(url: String, timeoutMs: Long = 8_000L): StreamProbeResult = withContext(Dispatchers.IO) {
+        val request = try {
+            Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "*/*")
+                .header("Range", "bytes=0-1023")
+                .header("Referer", baseUrl + "/")
+                .build()
+        } catch (e: Exception) {
+            return@withContext StreamProbeResult(false, 0, "", "URL non valido")
+        }
+        val probeClient = HttpClient.base.newBuilder()
+            .callTimeout(timeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            .build()
+        try {
+            probeClient.newCall(request).awaitResponse().use { response ->
+                val status = response.code
+                val type = response.header("Content-Type").orEmpty().lowercase()
+                val validStatus = status == 200 || status == 206
+                val validType = type.isEmpty() || type.startsWith("video/") || type.contains("octet-stream")
+                StreamProbeResult(ok = validStatus && validType, status = status, contentType = type)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            StreamProbeResult(false, 0, "", e.message ?: "errore di rete")
+        }
+    }
+
+    suspend fun resolvePlayable(videoId: Long, quality: Int, attempts: Int = 4): ResolvedStream =
+        resolvePlayable(videoId, quality, attempts, ::resolve, { probeStream(it) })
+
+    /**
+     * Resolves, probes and retries retryable failures (network/408/425/429/5xx) with a
+     * growing delay. Test-friendly because both network steps are injectable.
+     */
+    suspend fun resolvePlayable(
+        videoId: Long,
+        quality: Int,
+        attempts: Int,
+        resolveStream: suspend (Long, Int) -> ResolvedStream,
+        streamProbe: suspend (String) -> StreamProbeResult,
+    ): ResolvedStream {
+        val maxAttempts = attempts.coerceAtLeast(1)
+        var lastError: Exception? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                val stream = resolveStream(videoId, quality)
+                val probe = streamProbe(stream.url)
+                if (probe.ok) return stream
+                lastError = ApiHttpException(
+                    if (probe.status != 0) "Stream non disponibile (HTTP ${probe.status})"
+                    else probe.error.ifBlank { "errore di rete" },
+                    probe.status,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+            if (attempt >= maxAttempts || !retryableStreamFailure(lastError)) break
+            delay(500L * attempt)
+        }
+        val status = statusOf(lastError)
+        val detail = if (status != 0) "HTTP $status" else lastError?.message?.ifBlank { null } ?: "errore di rete"
+        throw IOException("Stream non disponibile al momento ($detail). Riprova tra qualche secondo.")
+    }
+
+    private fun retryableStreamFailure(error: Exception?): Boolean {
+        val status = statusOf(error)
+        return status == 0 || status == 408 || status == 425 || status == 429 || status >= 500
+    }
+
+    private fun statusOf(error: Exception?): Int = when (error) {
+        is ApiHttpException -> error.status
+        else -> 0
     }
 
     // ------------------------------------------------------------------ //
 
     private suspend fun apiGet(path: String, params: Map<String, String?> = emptyMap()): String {
         val result = request(path, params, followRedirects = true)
-        if (result.code !in 200..299) throw IOException("HTTP ${result.code}")
+        if (result.code !in 200..299) throw ApiHttpException("HTTP ${result.code}", result.code)
         return result.body
     }
 
@@ -143,6 +232,7 @@ object AnimeUnityApi {
     ): HttpResult {
         var attemptsLeft = DOMAINS.size
         var lastError: IOException? = null
+        var lastStatus = 0
         val client = if (followRedirects) HttpClient.base else HttpClient.noRedirects
         while (attemptsLeft > 0) {
             val base = DOMAINS[domainIndex]
@@ -173,7 +263,7 @@ object AnimeUnityApi {
                 result = response
                 break
             }
-            if (rateLimited) throw IOException("Troppe richieste (HTTP 429)")
+            if (rateLimited) throw ApiHttpException("Troppe richieste (HTTP 429)", 429)
             if (result == null) {
                 // Network failure: try the next mirror.
                 domainIndex = (domainIndex + 1) % DOMAINS.size
@@ -182,11 +272,18 @@ object AnimeUnityApi {
             }
             if (result.code >= 500) {
                 lastError = IOException("HTTP ${result.code}")
+                lastStatus = result.code
                 domainIndex = (domainIndex + 1) % DOMAINS.size
                 attemptsLeft--
                 continue
             }
             return result
+        }
+        if (lastStatus > 0) {
+            throw ApiHttpException(
+                "Impossibile raggiungere AnimeUnity: ${lastError?.message ?: "HTTP $lastStatus"}",
+                lastStatus,
+            )
         }
         throw IOException("Impossibile raggiungere AnimeUnity: ${lastError?.message ?: "rete non disponibile"}")
     }

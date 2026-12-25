@@ -13,19 +13,30 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 
 ## Stato
 
-- **Fire TV / Android TV (v1.2.0)**: APK **release firmato** pronto in
-  [`dist/AnimeStream-1.2.0-firetv.apk`](dist/AnimeStream-1.2.0-firetv.apk) (~6,8 MB, minSdk 22,
-  targetSdk 35, `versionCode 11`). Include:
-  - **Nuova icona e banner 16:9** (fiori di ciliegio in tutte le densità `mdpi`…`xxxhdpi` +
-    `nodpi`, `LEANBACK_LAUNCHER` e `LAUNCHER` separati, icona quadrata arancione opaca senza bordi).
-  - **Player VLC-style migliorato**: SeekBar selezionabile e trascinabile (fix scorrimento D-pad
-    con protezione buffering), chiusura via freccia su dalla barra, auto-hide più rapido (`1.8s` / `2.8s`)
-    e **AniSkip v2** (Off / Pulsante flottante / Automatico, più toggle per ED e recap).
+- **Fire TV / Android TV (v1.9.0)**: APK **release firmato** pronto in
+  [`dist/AnimeStream-1.9.0-firetv.apk`](dist/AnimeStream-1.9.0-firetv.apk) (~6,8 MB, minSdk 22,
+  targetSdk 35, `versionCode 12`). Porta su Android TV le funzioni desktop 1.9.0:
+  - **Home**: hero con frecce e indicatori, righe orizzontali con frecce laterali, riga
+    "Continua a guardare" con rimozione, stati vuoti/errore e trailer AniList.
+  - **Ricerca**: debounce 250 ms, filtro Tutti / Doppiati / Sottotitolati, filtri avanzati per
+    genere, anno, studio e ordinamento, suggerimenti, stato risultati e paginazione.
+  - **Scheda anime**: edizioni Italiano · DUB / Originale · SUB derivate dalle tracce degli
+    episodi, fascia "La saga" con stagioni collegate, riepilogo e ricerca/filtri episodi,
+    stati cella (visto, riprendi, disponibile, non disponibile) e cache SWR.
+  - **Player**: volume fino al 150% con LoudnessEnhancer, muto, riquadro "prossimo episodio"
+    all'inizio dell'ending con avvio manuale o automatico (inizio/fine ending, preavviso 5 s),
+    countdown a fine episodio, retry e **AniSkip v2** (Off / Pulsante flottante / Automatico,
+    più toggle per ED e recap).
+  - **La mia lista**: riepilogo raccolta con 4 contatori, tab `Continua` / `In visione` /
+    `Da vedere` / `Conclusi`, badge di stato, sottotitolo "Episodi da riprendere" e stati vuoti
+    con CTA verso la ricerca.
+  - **Impostazioni**: profilo Google Drive (nickname + immagine profilo), qualità predefinita,
+    AniSkip, boost audio 150%, tempi di avvio automatico dell'episodio successivo e sezione
+    `Dati locali`.
+  - **Icona e banner 16:9** (fiori di ciliegio in tutte le densità `mdpi`…`xxxhdpi` + `nodpi`,
+    `LEANBACK_LAUNCHER` e `LAUNCHER` separati, icona quadrata arancione opaca senza bordi).
   - **Sync Google Drive + profilo**: login device-code OAuth con `drive.file`, nickname e immagine
     profilo personalizzata sincronizzati tra dispositivi, inclusa la rimozione dell'immagine.
-  - **La mia lista stile AnimeUnity**: tab `Continua`, `Da vedere`, `In visione`, `Completati`;
-    card **Continua** ridisegnate in griglia 2–3 colonne con tempo trascorso/rimanente al posto della
-    percentuale e modalità **Rimuovi** dedicata (in Home, La mia lista e Scheda anime).
   Dettagli della chiave di firma in [`signing/README.md`](signing/README.md).
 - **Build locali**: `assembleRelease` → `app/build/outputs/apk/release/app-release.apk` (firmato
   con la chiave in `signing/`); `assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
@@ -38,9 +49,9 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
   `desktop/dist/AnimeStream-1.9.0-win-x64.zip`. Gli eseguibili non sono versionati per le
   dimensioni; vedi [`desktop/README.md`](desktop/README.md).
 - **Release GitHub**: https://github.com/Marcu08/animestream/releases/latest — asset
-  `AnimeStream-1.2.0-firetv.apk` e `AnimeStream-1.2.0-firetv.apk.sha256`.
-- **Test Android**: 84 test JVM/Robolectric verdi (`testDebugUnitTest`), build `release` con
-  R8 + resource shrinking (~5,0 MB firmato).
+  `AnimeStream-1.9.0-firetv.apk` e `AnimeStream-1.9.0-firetv.apk.sha256`.
+- **Test Android**: 167 test JVM/Robolectric verdi (`testDebugUnitTest`), build `release` con
+  R8 + resource shrinking (~6,9 MB firmato).
 - **Test desktop**: 16 unitari (`npm test`) e 40 controlli E2E con playback reale
   (`npm run test:e2e`); il test live API si esegue separatamente (`npm run test:live`).
 - Verificato dal vivo: catalogo → episodi → rendition → redirect firmato → prima richiesta
@@ -55,11 +66,11 @@ Le due repo sono state scaricate in `reference/` solo come riferimento (vedi in 
 | Schermata | Contenuto |
 |---|---|
 | **Home** | Hero a scorrimento automatico (banner, trama, metadati, "▶ Guarda ora", "Trailer"), riga "Continua a guardare", righe "Di tendenza", "Ultimi aggiunti", "Doppiati in italiano", "In corso" |
-| **Cerca** | Campo di ricerca + filtri Tutti / Doppiati (ITA) / Sottotitolati; a campo vuoto mostra i titoli di tendenza; infinite scroll sulle pagine successive (30 risultati per pagina) |
-| **Scheda anime** | Banner, locandina, trama, generi, chip edizione (Italiano · DUB / Originale · SUB) quando l'anime ha entrambe le tracce, "▶ Guarda ora", "Trailer", griglia episodi con ✓ (visto) e ▶ (in corso). Cache locale su disco (stale-while-revalidate): apertura immediata, verifica della prima pagina in background, blocchi successivi caricati scorrendo. Tocco su episodio → scelta qualità (con dimensione) → player |
-| **Player** | ExoPlayer su MP4 firmato o HLS (`.m3u8`): **niente file**, buffer adattivo in RAM (15–30 s / 24 MB sotto 2 GB, 45–60 s / 64 MB oltre); SeekBar selezionabile e trascinabile (◀ ▶ ±10–60 s), OK play/pausa, tieni premuto ▶ = +85 s, **AniSkip v2** (OP/ED/recap con modalità Off / Pulsante / Automatico), auto-hide rapido, ▼ apre barra, ▲ sale sulla SeekBar e poi chiude; autoplay episodio successivo con countdown 5 s; rinnovo automatico URL scaduto |
-| **La mia lista** | Tab sincronizzati: `Continua` (griglia 2–3 colonne con tempo trascorso/totale, tempo rimanente e tasto **Rimuovi** con tombstone cloud), `Da vedere`, `In visione`, `Completati` |
-| **Impostazioni** | Profilo Google Drive (nickname + immagine profilo sincronizzata da galleria o URL), qualità predefinita (Auto/1080p/720p/480p), **Salto intro AniSkip** (Off / Pulsante / Automatico + toggle ED/Recap), cancella cronologia locale, info |
+| **Cerca** | Campo di ricerca con debounce + filtri Tutti / Doppiati (ITA) / Sottotitolati, filtri avanzati per genere, anno, studio e ordinamento, suggerimenti; a campo vuoto mostra i titoli di tendenza; infinite scroll sulle pagine successive (30 risultati per pagina) |
+| **Scheda anime** | Banner, locandina, trama, generi, edizioni Italiano · DUB / Originale · SUB derivate dalle tracce degli episodi, fascia "La saga" con stagioni collegate, "▶ Guarda ora", "Trailer", riepilogo con ricerca e filtri episodi (Tutti / Non visti / Visti), griglia con stati visto / riprendi / disponibile / non disponibile. Cache locale su disco (stale-while-revalidate): apertura immediata, verifica della prima pagina in background, blocchi successivi caricati scorrendo. Tocco su episodio → scelta qualità (con dimensione) → player |
+| **Player** | ExoPlayer su MP4 firmato o HLS (`.m3u8`): **niente file**, buffer adattivo in RAM (15–30 s / 24 MB sotto 2 GB, 45–60 s / 64 MB oltre); SeekBar selezionabile e trascinabile (◀ ▶ ±10–60 s), OK play/pausa, tieni premuto ▶ = +85 s, volume fino al 150% (LoudnessEnhancer) e muto, **AniSkip v2** (OP/ED/recap con modalità Off / Pulsante / Automatico), auto-hide rapido, ▼ apre barra, ▲ sale sulla SeekBar e poi chiude; riquadro "prossimo episodio" all'inizio dell'ending, avvio manuale o automatico all'inizio/alla fine dell'ending con preavviso 5 s; rinnovo automatico URL scaduto |
+| **La mia lista** | Riepilogo raccolta con 4 contatori, tab `Continua` (griglia con tempo trascorso/totale, tempo rimanente e tasto **Rimuovi** con tombstone cloud, sottotitolo "Episodi da riprendere"), `In visione`, `Da vedere`, `Conclusi` (ordine desktop), badge di stato e stati vuoti con CTA verso la ricerca |
+| **Impostazioni** | Profilo Google Drive (nickname + immagine profilo), qualità predefinita (Auto/1080p/720p/480p), **Salto intro AniSkip** (Off / Pulsante / Automatico + toggle ED/Recap), **Boost audio 150%**, avvio episodio successivo (Richiedi OK / Automatico con preavviso 5 s, inizio o fine ending), `Dati locali` |
 
 Tasti del telecomando:
 
@@ -73,7 +84,7 @@ Tasti del telecomando:
    App da fonti sconosciute*; su Fire OS 5: *Impostazioni → Sistema → Opzioni sviluppatore*).
 2. Con **Downloader** (o un browser) apri il link dell'APK, oppure via computer:
    ```bash
-   adb install -r dist/AnimeStream-1.2.0-firetv.apk
+   adb install -r dist/AnimeStream-1.9.0-firetv.apk
    ```
    Se hai installato la vecchia v1.0.0 (firmata con una chiave di debug diversa) disinstallala
    una volta con `adb uninstall com.animestream.tv` prima di installare questa release; dai
@@ -92,7 +103,7 @@ il file è in `.gitignore`), Gradle wrapper 8.13 (incluso).
 ```powershell
 .\gradlew.bat assembleDebug          # -> app/build/outputs/apk/debug/app-debug.apk
 .\gradlew.bat assembleRelease        # R8 + shrinkResources -> app/build/outputs/apk/release/app-release.apk
-.\gradlew.bat testDebugUnitTest      # 84 test (parser, politiche, cache, sync, TLS, UI Robolectric, API live)
+.\gradlew.bat testDebugUnitTest      # 167 test (parser, politiche, cache, sync, TLS, UI Robolectric, API live)
 .\gradlew.bat lintDebug              # 0 errori
 ```
 
@@ -134,8 +145,11 @@ app/src/main/java/com/animestream/tv/
 │   ├── AniListApi.kt          trailer YouTube per anilist_id (GraphQL, best-effort)
 │   ├── EpisodeCache.kt        cache episodi JSON su disco con LRU, EpisodeCachePolicy (SWR/paginazione) e singleton
 │   ├── EpisodeRepository.kt   rivalidazione SWR, caricamento blocchi, episodio successivo (+ EpisodeSequence)
+│   ├── ArchiveCache.kt        cache locale del catalogo/ricerca (risposte archive)
+│   ├── SearchCache.kt         cache della ricerca e delle pagine
+│   ├── TrailerCache.kt        cache degli URL trailer AniList
 │   ├── PagingPolicy.kt        regola di prefetch su scroll condivisa
-│   ├── WatchStore.kt          "continua a guardare", episodi visti, qualità, timestamp e dirty flag (SharedPreferences)
+│   ├── WatchStore.kt          "continua a guardare", episodi visti, lista salvata, qualità, boost audio, autoplay, timestamp e dirty flag (SharedPreferences)
 │   ├── Sync.kt                SyncPayload GZIP+JSON, AuthTokenCodec, SyncMergePolicy, SyncEngine, CloudSyncBackend
 │   ├── AuthRepository.kt      sessione account persistente, import/export token, device-code login
 │   ├── SyncManager.kt         orchestrazione offline-first su scope applicativo (nessun Context/Activity trattenuto)
@@ -145,11 +159,14 @@ app/src/main/java/com/animestream/tv/
 ├── ui/
 │   ├── MainActivity.kt        top bar (Home/Cerca/La mia lista/Impostazioni) + 4 schermate
 │   ├── Screen.kt              interfaccia Screen + openDetail
-│   ├── HomeScreen.kt          hero, trailer, righe orizzontali, continua a guardare
-│   ├── SearchScreen.kt        ricerca + filtri + griglia con infinite scroll
-│   ├── ListScreen.kt          la mia lista
-│   ├── SettingsScreen.kt      qualità, dati locali, account/sync
-│   ├── DetailActivity.kt      scheda anime, edizioni, episodi paginati con cache SWR, dialog qualità
+│   ├── HomeScreen.kt          hero, trailer, righe orizzontali con frecce, continua a guardare
+│   ├── SearchScreen.kt        ricerca con debounce, filtri avanzati, suggerimenti, griglia con infinite scroll
+│   ├── SearchControls.kt      logica pura di filtro/ordinamento/stato ricerca (allineata a desktop search.js)
+│   ├── ListScreen.kt          la mia lista con riepilogo, contatori, tab e stati vuoti
+│   ├── ListControls.kt        testi/regole pure della lista (desktop list.js)
+│   ├── SettingsScreen.kt      qualità, AniSkip, boost audio, autoplay, dati locali, account/sync
+│   ├── DetailActivity.kt      scheda anime, edizioni, stagioni collegate, episodi filtrabili con cache SWR, dialog qualità
+│   ├── DetailControls.kt      regole pure di scheda/edizioni/stagioni/episodi (desktop detail.js)
 │   ├── PlayerActivity.kt      ExoPlayer, buffer adattivo, HLS/MP4, overlay D-pad, autoplay, skip intro, ripresa
 │   ├── StreamRefresher.kt     refresh automatico dell'URL firmato (senza toccare i segmenti HLS)
 │   ├── TrailerActivity.kt     embed YouTube con fallback ad app esterna su errore
@@ -161,6 +178,7 @@ app/src/main/java/com/animestream/tv/
     ├── Ui.kt                  tvFocus (scala + elevazione), colore hex
     ├── MemoryPolicy.kt        ImageCachePolicy, BitmapSizePolicy, PlayerBufferPolicy
     ├── StreamFormat.kt        StreamFormat (HLS), StreamUriPolicy, PlaybackPolicy (skip intro)
+    ├── PlayerKeyPolicy.kt     politica tasti D-pad del player (desktop player.js)
     └── ImageLoader.kt         LRU dinamica (1/8 heap, 16-64 MB), RGB_565, inSampleSize sui target reali, cancel su recycle
 ```
 
@@ -236,9 +254,15 @@ Per la build desktop il client secret OAuth va configurato nell'ambiente come
 - `SyncCodecTest` (5), `SyncMergePolicyTest` (3), `SyncEngineTest` (4),
   `HttpCloudSyncBackendTest` (1), `AuthRepositoryTest` (2), `WatchStoreSyncTest` (6):
   payload GZIP, token, merge deterministico, sync offline-first e modifiche concorrenti.
-- `UiSmokeTest` (4, Robolectric): MainActivity con cambio tab, DetailActivity con
-  intestazione e chip edizione, Impostazioni, aggiornamento della riga "Continua a guardare"
-  al ritorno in Home da Detail/Player.
+- `SearchCacheTest` (5), `ArchiveCacheStoreTest` (5), `TrailerCacheTest` (6),
+  `AnimeUnityStreamResolutionTest` (3), `StreamMirrorPolicyTest` (3), `PrefetchPolicyTest` (3):
+  cache ricerca/archivio/trailer, failover mirror e streaming.
+- `PlayerKeyPolicyTest` (4), `PlayerActivityKeyTest` (5), `AniSkipAndFormatTest` (7):
+  controlli D-pad del player, chiavi extra, countdown e formattazione.
+- `UiSmokeTest` (5), `UiParitySmokeTest` (4), `UiControlsTest` (8, Robolectric/JVM):
+  MainActivity con cambio tab, DetailActivity con edizioni/stagioni/episodi filtrabili, Lista
+  con riepilogo/contatori/tab/stati vuoti, Impostazioni con boost audio e autoplay, e regole pure
+  di ricerca/scheda/lista allineate al desktop.
 - `LiveAnimeUnityTest` (1): end-to-end sul portale reale, si salta da solo se manca la rete.
 
 ## Limiti noti / non fatti

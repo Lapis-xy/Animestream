@@ -231,6 +231,50 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_skip_next" />
 
+            <!-- Volume controls: mute, down, up (up to 150% with volume boost) -->
+            <ImageView
+                android:id="@+id/btnMute"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_vlc_icon_btn"
+                android:clickable="true"
+                android:contentDescription="Disattiva audio"
+                android:focusable="true"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_volume_on" />
+
+            <TextView
+                android:id="@+id/btnVolumeDown"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_vlc_icon_btn"
+                android:clickable="true"
+                android:contentDescription="Abbassa volume"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="−"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/btnVolumeUp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_vlc_icon_btn"
+                android:clickable="true"
+                android:contentDescription="Alza volume"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+
             <Space
                 android:layout_width="0dp"
                 android:layout_height="1dp"
@@ -296,8 +340,9 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:background="#E6080B10"
+        android:background="@drawable/bg_next_overlay"
         android:gravity="center_horizontal"
+        android:minWidth="300dp"
         android:orientation="vertical"
         android:paddingLeft="36dp"
         android:paddingTop="24dp"
@@ -330,6 +375,22 @@
             android:fontFamily="monospace"
             android:textColor="@color/muted"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnNextStart"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_next_start"
+            android:clickable="true"
+            android:enabled="false"
+            android:focusable="false"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="▶  Guarda il prossimo"
+            android:textColor="#07130C"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <TextView

@@ -4,14 +4,18 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.R
+import com.animestream.tv.data.ArchiveCache
+import com.animestream.tv.data.ArchiveCacheStore
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.AnimeUnityApi
+import com.animestream.tv.data.ListStatus
 import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.WatchStore
 import com.animestream.tv.databinding.ScreenHomeBinding
@@ -19,12 +23,15 @@ import com.animestream.tv.databinding.ViewHomeRowBinding
 import com.animestream.tv.util.ImageLoader
 import com.animestream.tv.util.parseHexColor
 import com.animestream.tv.util.tvFocus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Full-bleed Home inspired by AnimeTV Fork: vibrant hero fading behind the floating top bar,
- * green "Guarda ora ▶" pill with inline star rating and metadata, carousel indicator dots,
- * "Aggiornati di recente" peeking right below the hero, and curated horizontal rows.
+ * Full-bleed Home matching desktop 1.9.0: cinematic hero with genres, list toggle,
+ * arrows and clickable dots; continue watching carousel; curated rows with skeleton,
+ * empty/error states and scroll arrows.
  */
 class HomeScreen(private val activity: MainActivity) : Screen {
 
@@ -34,20 +41,34 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     private class Row(
         val binding: ViewHomeRowBinding,
         val adapter: AnimeCardAdapter,
+        val cacheKey: String,
         val loader: suspend () -> List<AnimeRecord>,
         val isTrending: Boolean = false,
-    )
+    ) {
+        var loaded = false
+        var loading = false
+        var hasCachedData = false
+        var lastRevalidatedAtMs = 0L
+    }
 
     private val rows = ArrayList<Row>()
 
     private val continueAdapter = ContinueAdapter(
         gridMode = false,
         onClick = { ResumeHelper.resume(activity, it) },
-        onRemove = {
-            WatchStore.removeContinue(it.episodeId)
-            SyncManager.requestSync()
-            Toast.makeText(activity, "Rimosso da «Continua a guardare»", Toast.LENGTH_SHORT).show()
-            refreshContinue()
+        onRemove = { entry ->
+            try {
+                WatchStore.removeContinue(entry.episodeId)
+                SyncManager.requestSync()
+                Toast.makeText(activity, "Rimosso da «Continua a guardare»", Toast.LENGTH_SHORT).show()
+                refreshContinue()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    activity,
+                    "Impossibile rimuovere: ${e.message ?: "errore di rete"}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         },
     )
 
@@ -61,13 +82,16 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             if (heroItems.size > 1 && !b.btnHeroWatch.isFocused) {
                 heroIndex = (heroIndex + 1) % heroItems.size
                 showHero()
+                scheduleHeroTimer()
             }
-            b.root.postDelayed(this, HERO_INTERVAL_MS)
         }
     }
 
     init {
         b.btnHeroWatch.tvFocus(1.06f, false)
+        b.btnHeroAddToList.tvFocus(1.05f, false)
+        b.btnHeroPrev.tvFocus(1.05f, false)
+        b.btnHeroNext.tvFocus(1.05f, false)
         b.btnHeroWatch.setOnClickListener {
             heroItems.getOrNull(heroIndex)?.let { openDetail(activity, it) }
         }
@@ -89,79 +113,263 @@ class HomeScreen(private val activity: MainActivity) : Screen {
                 false
             }
         }
+        b.btnHeroWatch.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) stopHeroTimer() else scheduleHeroTimer()
+        }
+        b.btnHeroAddToList.setOnClickListener { addHeroToList() }
+        b.btnHeroPrev.setOnClickListener { moveHero(-1) }
+        b.btnHeroNext.setOnClickListener { moveHero(1) }
 
         b.rvContinue.layoutManager = LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false)
         b.rvContinue.adapter = continueAdapter
         b.rvContinue.itemAnimator = null
+        attachCarouselArrows(b.rvContinue, b.btnContinuePrev, b.btnContinueNext)
         b.btnHomeRemoveMode.tvFocus(1.05f, false)
         b.btnHomeRemoveMode.setOnClickListener {
-            continueAdapter.removeMode = !continueAdapter.removeMode
+            if (continueAdapter.itemCountNow() == 0) {
+                continueAdapter.removeMode = false
+            } else {
+                continueAdapter.removeMode = !continueAdapter.removeMode
+            }
             refreshContinue()
         }
 
-        addRow("Aggiornati di recente") { AnimeUnityApi.archive(sortBy = "latest").items }
-        addRow("Di tendenza", isTrending = true) { AnimeUnityApi.archive(sortBy = "members").items }
-        addRow("Doppiati in italiano") { AnimeUnityApi.archive(language = "ita", sortBy = "members").items }
-        addRow("In corso") { AnimeUnityApi.archive(status = "ongoing", sortBy = "members").items }
+        addRow("Aggiornati di recente", cacheKey = "home:latest") {
+            AnimeUnityApi.archive(sortBy = "latest").items
+        }
+        addRow("Di tendenza", cacheKey = "home:trending", isTrending = true) {
+            AnimeUnityApi.archive(sortBy = "members").items
+        }
+        addRow("Doppiati in italiano", cacheKey = "home:dub") {
+            AnimeUnityApi.archive(language = "ita", sortBy = "members").items
+        }
+        addRow("In corso", cacheKey = "home:ongoing") {
+            AnimeUnityApi.archive(status = "ongoing", sortBy = "members").items
+        }
     }
 
-    // ------------------------------------------------------------------ //
+    // ------------------------------------------------------------------ // ROWS
 
-    private fun addRow(title: String, isTrending: Boolean = false, loader: suspend () -> List<AnimeRecord>) {
+    private fun addRow(
+        title: String,
+        cacheKey: String,
+        isTrending: Boolean = false,
+        loader: suspend () -> List<AnimeRecord>,
+    ) {
         val rowBinding = ViewHomeRowBinding.inflate(LayoutInflater.from(activity), b.rowsContainer, false)
         rowBinding.tvRowTitle.text = title
+        rowBinding.btnRowPrev.tvFocus(1.05f, false)
+        rowBinding.btnRowNext.tvFocus(1.05f, false)
         val adapter = AnimeCardAdapter(isGrid = false) { openDetail(activity, it) }
         rowBinding.rvRow.layoutManager = LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false)
         rowBinding.rvRow.adapter = adapter
         rowBinding.rvRow.itemAnimator = null
         b.rowsContainer.addView(rowBinding.root)
-        rows.add(Row(rowBinding, adapter, loader, isTrending))
+        val row = Row(rowBinding, adapter, cacheKey, loader, isTrending)
+        attachCarouselArrows(rowBinding.rvRow, rowBinding.btnRowPrev, rowBinding.btnRowNext)
+        rows.add(row)
+    }
+
+    private fun attachCarouselArrows(
+        rv: RecyclerView,
+        prev: TextView,
+        next: TextView,
+    ) {
+        val scrollDir = { direction: Int ->
+            val density = activity.resources.displayMetrics.density
+            val step = maxOf(rv.width * 0.8f, 320f * density).toInt()
+            rv.smoothScrollBy(direction * step, 0)
+        }
+        prev.setOnClickListener { scrollDir(-1) }
+        next.setOnClickListener { scrollDir(1) }
+        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                updateCarouselArrows(recyclerView, prev, next)
+            }
+        })
+        rv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateCarouselArrows(rv, prev, next)
+        }
+    }
+
+    private fun updateCarouselArrows(rv: RecyclerView, prev: TextView, next: TextView) {
+        if (rv.layoutManager !is LinearLayoutManager) return
+        val canLeft = rv.canScrollHorizontally(-1)
+        val canRight = rv.canScrollHorizontally(1)
+        val overflow = canLeft || canRight
+        if (!overflow) {
+            prev.visibility = View.GONE
+            next.visibility = View.GONE
+            return
+        }
+        prev.visibility = View.VISIBLE
+        next.visibility = View.VISIBLE
+        applyArrowState(prev, canLeft)
+        applyArrowState(next, canRight)
+    }
+
+    private fun applyArrowState(arrow: TextView, enabled: Boolean) {
+        arrow.isEnabled = enabled
+        arrow.isClickable = enabled
+        arrow.isFocusable = enabled
+        arrow.alpha = if (enabled) 1f else 0.35f
     }
 
     private fun loadRow(row: Row) {
-        row.binding.tvRowStatus.visibility = View.VISIBLE
-        row.binding.tvRowStatus.text = "Caricamento…"
-        row.binding.tvRowStatus.setTextColor(ContextCompat.getColor(activity, R.color.muted))
-        row.binding.tvRowStatus.isFocusable = false
-        row.binding.tvRowStatus.isClickable = false
-        row.binding.tvRowStatus.setOnClickListener(null)
+        if (row.loading) return
+        row.loading = true
+        showRowLoading(row)
         activity.lifecycleScope.launch {
-            val result = runCatching { row.loader() }
-            result.onSuccess { list ->
-                row.adapter.submit(list)
-                row.binding.tvRowStatus.visibility = View.GONE
-                if (row.isTrending) applyHero(list)
-            }.onFailure { e ->
-                row.binding.tvRowStatus.setTextColor(ContextCompat.getColor(activity, R.color.primary))
-                row.binding.tvRowStatus.text = "⚠ ${e.message ?: "Errore di rete"} — premi OK per riprovare"
-                row.binding.tvRowStatus.isFocusable = true
-                row.binding.tvRowStatus.isClickable = true
-                row.binding.tvRowStatus.setOnClickListener { loadRow(row) }
-                row.binding.tvRowStatus.tvFocus(1.0f, elevate = false)
+            // 1) Stale data first: cached items render immediately, no spinner or skeleton.
+            if (!row.loaded) {
+                val cached = try {
+                    withContext(Dispatchers.IO) { ArchiveCache.get(row.cacheKey) }
+                } catch (e: CancellationException) {
+                    row.loading = false
+                    setRowSkeleton(row, false)
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (!cached.isNullOrEmpty()) {
+                    row.hasCachedData = true
+                    applyRowItems(row, cached)
+                    if (row.isTrending) applyHero(cached)
+                    setRowSkeleton(row, false)
+                    showRowStatus(row, "Aggiornamento…", R.color.muted, retry = null)
+                }
             }
+
+            // 2) Revalidate in background (first load and explicit retries).
+            val result = try {
+                Result.success(row.loader())
+            } catch (e: CancellationException) {
+                row.loading = false
+                setRowSkeleton(row, false)
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            row.loading = false
+            row.lastRevalidatedAtMs = System.currentTimeMillis()
+            result.onSuccess { list ->
+                row.loaded = true
+                row.hasCachedData = list.isNotEmpty()
+                applyRowItems(row, list)
+                setRowSkeleton(row, false)
+                hideRowStatus(row)
+                if (list.isNotEmpty()) {
+                    // Persist off the main thread; a disk error only loses the cache shortcut.
+                    activity.lifecycleScope.launch(Dispatchers.IO) {
+                        runCatching { ArchiveCache.put(row.cacheKey, list) }
+                    }
+                }
+            }.onFailure { e ->
+                setRowSkeleton(row, false)
+                row.binding.tvRowEmpty.visibility = View.GONE
+                val msg = e.message ?: "Errore di rete"
+                showRowStatus(row, "Errore: $msg - premi Invio per riprovare", R.color.primary) {
+                    loadRow(row)
+                }
+            }
+        }
+    }
+
+    private fun applyRowItems(row: Row, list: List<AnimeRecord>) {
+        row.adapter.submit(list)
+        row.binding.tvRowEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        row.binding.rvRow.post {
+            row.binding.rvRow.scrollToPosition(0)
+            updateCarouselArrows(row.binding.rvRow, row.binding.btnRowPrev, row.binding.btnRowNext)
+        }
+    }
+
+    private fun showRowLoading(row: Row) {
+        val hasData = row.adapter.itemCountNow() > 0
+        row.binding.tvRowEmpty.visibility = View.GONE
+        setRowSkeleton(row, !hasData)
+        if (hasData) {
+            showRowStatus(row, "Aggiornamento…", R.color.muted, retry = null)
+        } else {
+            row.binding.tvRowStatus.visibility = View.GONE
+            row.binding.tvRowStatus.isFocusable = false
+            row.binding.tvRowStatus.isClickable = false
+            row.binding.tvRowStatus.setOnClickListener(null)
+        }
+    }
+
+    private fun setRowSkeleton(row: Row, visible: Boolean) {
+        row.binding.skeletonRow.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    private fun showRowStatus(row: Row, text: String, colorRes: Int, retry: (() -> Unit)?) {
+        val status = row.binding.tvRowStatus
+        status.visibility = View.VISIBLE
+        status.text = text
+        status.setTextColor(ContextCompat.getColor(activity, colorRes))
+        status.isFocusable = retry != null
+        status.isClickable = retry != null
+        status.setOnClickListener(retry?.let { action -> View.OnClickListener { action() } })
+        if (retry != null) status.tvFocus(1.0f, elevate = false)
+    }
+
+    private fun hideRowStatus(row: Row) {
+        val status = row.binding.tvRowStatus
+        val hadFocus = status.isFocused
+        status.visibility = View.GONE
+        status.isFocusable = false
+        status.isClickable = false
+        status.setOnClickListener(null)
+        if (hadFocus) {
+            row.binding.rvRow.post { row.binding.rvRow.getChildAt(0)?.requestFocus() }
         }
     }
 
     // ------------------------------------------------------------------ // HERO
 
     private fun applyHero(list: List<AnimeRecord>) {
-        heroItems = list.filter { it.bannerUrl.isNotBlank() || it.posterUrl.isNotBlank() }.take(7)
-        heroIndex = 0
-        if (heroItems.isEmpty()) {
-            b.tvHeroTitle.text = "Nessun contenuto disponibile"
-            b.tvHeroMeta.text = ""
-            b.tvHeroRating.visibility = View.GONE
-            b.tvHeroPlot.visibility = View.GONE
-            b.heroDotsContainer.removeAllViews()
+        val fresh = list.filter { it.bannerUrl.isNotBlank() || it.posterUrl.isNotBlank() }.take(7)
+        if (fresh.isEmpty()) {
+            heroItems = emptyList()
+            heroIndex = 0
+            stopHeroTimer()
+            showEmptyHero()
             return
         }
+        if (heroItems.map { it.id } == fresh.map { it.id }) {
+            // Revalidation with the same hero items: refresh content without resetting rotation.
+            if (heroItems != fresh) {
+                heroItems = fresh
+                showHero()
+            }
+            return
+        }
+        heroItems = fresh
+        heroIndex = 0
         showHero()
-        restartHeroTimer()
+        scheduleHeroTimer()
+    }
+
+    private fun showEmptyHero() {
+        b.tvHeroTitle.text = "Nessun contenuto disponibile"
+        b.tvHeroMeta.text = ""
+        b.tvHeroRating.visibility = View.GONE
+        b.tvHeroPlot.visibility = View.GONE
+        b.heroGenresContainer.removeAllViews()
+        b.heroGenresContainer.visibility = View.GONE
+        b.heroDotsContainer.removeAllViews()
+        b.btnHeroAddToList.visibility = View.GONE
+        ImageLoader.cancel(b.imgHero)
+        b.imgHero.setImageDrawable(null)
     }
 
     private fun showHero() {
-        val item = heroItems.getOrNull(heroIndex) ?: return
-        b.tvHeroTitle.text = item.title
+        val item = heroItems.getOrNull(heroIndex) ?: run {
+            showEmptyHero()
+            return
+        }
+        b.tvHeroTitle.text = item.title.ifBlank { "Sconosciuto" }
+        renderGenres(item)
         val score = item.score?.trim().orEmpty()
         if (score.isNotEmpty() && score != "0" && score != "0.0") {
             b.tvHeroRating.text = "★ $score"
@@ -169,23 +377,94 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         } else {
             b.tvHeroRating.visibility = View.GONE
         }
-        b.tvHeroMeta.text = item.metaLine()
+        b.tvHeroMeta.text = item.metaLine(includeScore = false)
+        updateHeroListButton(item)
         if (item.plot.isBlank()) {
             b.tvHeroPlot.visibility = View.GONE
         } else {
             b.tvHeroPlot.visibility = View.VISIBLE
             b.tvHeroPlot.text = item.plot
         }
-        parseHexColor(item.posterColor)?.let { b.imgHero.setBackgroundColor(it) }
+        parseHexColor(item.posterColor)?.let { b.heroFrame.setBackgroundColor(it) }
         val density = activity.resources.displayMetrics.density
         val widthPx = activity.resources.displayMetrics.widthPixels.coerceAtMost(1280)
+        val heightPx = (408 * density).toInt()
         ImageLoader.load(
             b.imgHero,
             item.bannerUrl.ifBlank { item.posterUrl },
             widthPx,
-            (408 * density).toInt(),
+            heightPx,
         )
+        // Warm the next hero banner so the automatic rotation does not flash a placeholder.
+        if (heroItems.size > 1) {
+            val next = heroItems[(heroIndex + 1) % heroItems.size]
+            ImageLoader.preload(next.bannerUrl.ifBlank { next.posterUrl }, widthPx, heightPx)
+        }
         renderDots()
+    }
+
+    private fun renderGenres(item: AnimeRecord) {
+        val container = b.heroGenresContainer
+        container.removeAllViews()
+        val tags = item.genres.filter { it.isNotBlank() }.take(3)
+        if (tags.isEmpty()) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+        val density = activity.resources.displayMetrics.density
+        for (tag in tags) {
+            val tv = TextView(activity).apply {
+                text = tag
+                textSize = 11f
+                setTextColor(0xFFE4EAF0.toInt())
+                setBackgroundResource(R.drawable.bg_hero_tag)
+                setPadding(
+                    (10 * density).toInt(),
+                    (5 * density).toInt(),
+                    (10 * density).toInt(),
+                    (5 * density).toInt(),
+                )
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = (7 * density).toInt() }
+            container.addView(tv, lp)
+        }
+    }
+
+    private fun updateHeroListButton(item: AnimeRecord?) {
+        if (item == null) {
+            b.btnHeroAddToList.visibility = View.GONE
+            return
+        }
+        val saved = WatchStore.savedStatusOf(item.id) != null
+        b.btnHeroAddToList.visibility = View.VISIBLE
+        b.btnHeroAddToList.text = if (saved) "✓  Gestisci in lista" else "＋  Aggiungi alla lista"
+        b.btnHeroAddToList.isSelected = saved
+        b.btnHeroAddToList.setTextColor(if (saved) 0xFFFF91A9.toInt() else 0xFFF1F5F9.toInt())
+    }
+
+    private fun addHeroToList() {
+        val item = heroItems.getOrNull(heroIndex) ?: return
+        if (WatchStore.savedStatusOf(item.id) != null) {
+            activity.showTab(2)
+            return
+        }
+        try {
+            WatchStore.setAnimeStatus(item, ListStatus.PLAN)
+            SyncManager.requestSync()
+            updateHeroListButton(item)
+            Toast.makeText(activity, "Aggiunto a «La mia lista»", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                activity,
+                "Impossibile aggiungere alla lista: ${e.message ?: "errore di rete"}",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun renderDots() {
@@ -195,15 +474,23 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         val density = activity.resources.displayMetrics.density
         for (i in heroItems.indices) {
             val active = i == heroIndex
-            val dot = View(activity).apply {
+            val dot = TextView(activity).apply {
                 setBackgroundResource(
                     if (active) R.drawable.bg_hero_dot_active else R.drawable.bg_hero_dot_inactive
                 )
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Vai al titolo ${i + 1}"
+                setOnClickListener {
+                    heroIndex = i
+                    showHero()
+                    scheduleHeroTimer()
+                }
             }
-            val w = ((if (active) 26 else 7) * density).toInt()
-            val h = (7 * density).toInt()
+            val w = ((if (active) 26 else 8) * density).toInt()
+            val h = (8 * density).toInt()
             val lp = LinearLayout.LayoutParams(w, h).apply {
-                marginStart = (5 * density).toInt()
+                marginStart = (6 * density).toInt()
             }
             container.addView(dot, lp)
         }
@@ -213,41 +500,82 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         if (heroItems.size <= 1) return
         heroIndex = (heroIndex + delta + heroItems.size) % heroItems.size
         showHero()
-        restartHeroTimer()
+        scheduleHeroTimer()
     }
 
-    private fun restartHeroTimer() {
+    private fun stopHeroTimer() {
         b.root.removeCallbacks(heroTick)
-        if (heroItems.size > 1) b.root.postDelayed(heroTick, HERO_INTERVAL_MS)
     }
 
-    // ------------------------------------------------------------------ //
+    private fun scheduleHeroTimer() {
+        stopHeroTimer()
+        if (view.visibility != View.VISIBLE) return
+        if (heroItems.size <= 1) return
+        if (b.btnHeroWatch.isFocused) return
+        b.root.postDelayed(heroTick, HERO_INTERVAL_MS)
+    }
+
+    // ------------------------------------------------------------------ // CONTINUE
 
     private fun refreshContinue() {
         val entries = WatchStore.continueEntries()
         if (entries.isEmpty()) continueAdapter.removeMode = false
+        val focused = b.rvContinue.findFocus()
+        val focusedId = focused?.tag as? Long
+        val hadFocus = focused != null
         b.btnHomeRemoveMode.isSelected = continueAdapter.removeMode
         b.btnHomeRemoveMode.text = if (continueAdapter.removeMode) "Fine" else "Rimuovi"
         continueAdapter.submit(entries)
         b.rowContinue.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
+        b.rvContinue.post {
+            updateCarouselArrows(b.rvContinue, b.btnContinuePrev, b.btnContinueNext)
+            if (hadFocus && view.visibility == View.VISIBLE) {
+                val restored = if (focusedId != null) {
+                    val pos = continueAdapter.findPosition(focusedId)
+                    if (pos >= 0) b.rvContinue.findViewHolderForAdapterPosition(pos)?.itemView else null
+                } else {
+                    null
+                }
+                if (restored != null) restored.requestFocus() else b.btnHeroWatch.requestFocus()
+            }
+        }
+    }
+
+    /**
+     * Rows visible after the cache TTL are revalidated in background while their cached
+     * items stay on screen (SWR). Explicit retry on an error is handled by the row status.
+     */
+    private fun revalidateRowsIfStale() {
+        if (!loadedOnce) return
+        val now = System.currentTimeMillis()
+        for (row in rows) {
+            if (!row.loading && now - row.lastRevalidatedAtMs >= ArchiveCacheStore.DEFAULT_TTL_MS) {
+                loadRow(row)
+            }
+        }
     }
 
     override fun onResumed() {
         refreshContinue()
-        restartHeroTimer()
+        updateHeroListButton(heroItems.getOrNull(heroIndex))
+        revalidateRowsIfStale()
+        scheduleHeroTimer()
     }
 
     override fun onShown() {
         refreshContinue()
+        updateHeroListButton(heroItems.getOrNull(heroIndex))
         if (!loadedOnce) {
             loadedOnce = true
             rows.forEach(::loadRow)
+        } else {
+            revalidateRowsIfStale()
         }
-        restartHeroTimer()
+        scheduleHeroTimer()
     }
 
     override fun onHidden() {
-        b.root.removeCallbacks(heroTick)
+        stopHeroTimer()
     }
 
     override fun focusInitial() {

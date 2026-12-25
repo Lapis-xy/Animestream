@@ -15,6 +15,9 @@ object ResumeHelper {
         activity.lifecycleScope.launch {
             val result = runCatching { AnimeUnityApi.resolve(entry.videoId, entry.quality) }
             result.onSuccess { stream ->
+                val savedRecord = com.animestream.tv.data.WatchStore.savedAnimeEntries()
+                    .firstOrNull { it.animeId == entry.animeId }
+                    ?.toRecord()
                 val request = PlayerRequest(
                     url = stream.url,
                     episodeId = entry.episodeId,
@@ -29,6 +32,7 @@ object ResumeHelper {
                     language = entry.language,
                     positionMs = entry.positionMs,
                     malId = entry.malId,
+                    recordJson = savedRecord?.toJson() ?: "",
                 )
                 activity.startActivity(request.toIntent(activity))
             }.onFailure { e ->

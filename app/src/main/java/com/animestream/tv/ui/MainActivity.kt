@@ -38,8 +38,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val ok = AvatarStore.saveFromUri(this@MainActivity, uri)
             if (ok) {
-                SyncManager.markDirty()
-                SyncManager.requestSync()
+                SyncManager.markAvatarChanged()
                 refreshAccountChip()
                 onAvatarChanged?.invoke()
                 Toast.makeText(this@MainActivity, "Immagine profilo aggiornata", Toast.LENGTH_SHORT).show()
@@ -115,7 +114,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        SyncManager.requestSync()
         refreshAccountChip()
         updateClock()
         if (currentTab >= 0) screens.getOrNull(currentTab)?.onResumed()
@@ -181,7 +179,7 @@ class MainActivity : ComponentActivity() {
         binding.btnNavSettings,
     )
 
-    private fun showTab(index: Int) {
+    fun showTab(index: Int) {
         if (currentTab != index) screens.getOrNull(currentTab)?.onHidden()
         currentTab = index
         screens.forEachIndexed { i, screen ->
@@ -194,9 +192,11 @@ class MainActivity : ComponentActivity() {
         binding.screenContainer.post { target.focusInitial() }
     }
 
-    private companion object {
+    companion object {
         const val TAB_HOME = 0
+        const val TAB_SEARCH = 1
+        const val TAB_LIST = 2
         const val TAB_SETTINGS = 3
-        const val STATE_TAB = "tab"
+        private const val STATE_TAB = "tab"
     }
 }

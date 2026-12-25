@@ -26,7 +26,7 @@
     if (!view) return;
     view.innerHTML =
       '<div id="detailScroll">' +
-        '<div id="detailBanner" class="detail-banner"><img id="detailBannerImg" alt="" /><div class="detail-banner-shade"></div><button id="detailBack" class="detail-back focusable" type="button" aria-label="Torna indietro"><span aria-hidden="true">‹</span> Indietro</button></div>' +
+        '<div id="detailBanner" class="detail-banner"><img id="detailBannerImg" alt="" /><div class="detail-banner-shade"></div><button id="detailBack" class="detail-back focusable" type="button" aria-label="Torna indietro"><svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg> Indietro</button></div>' +
         '<div id="detailHead" class="detail-head">' +
           '<div id="detailPoster" class="detail-poster"><img id="detailPosterImg" alt="" /></div>' +
           '<div class="detail-info">' +
@@ -47,8 +47,8 @@
         '</div>' +
         '<div id="detailSeasons" class="detail-seasons hidden">' +
           '<div class="season-heading"><span>La saga</span><span id="detailSeasonStatus" class="detail-season-status"></span>' +
-            '<div class="season-arrows"><button id="seasonPrev" class="season-arrow focusable" type="button" aria-label="Stagioni precedenti">‹</button>' +
-            '<button id="seasonNext" class="season-arrow focusable" type="button" aria-label="Stagioni successive">›</button></div></div>' +
+            '<div class="season-arrows"><button id="seasonPrev" class="season-arrow focusable" type="button" aria-label="Stagioni precedenti"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg></button>' +
+            '<button id="seasonNext" class="season-arrow focusable" type="button" aria-label="Stagioni successive"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg></button></div></div>' +
           '<div id="detailSeasonTrack" class="detail-season-track"></div>' +
         '</div>' +
         '<div class="episode-panel-head"><div><span class="episode-kicker">IL TUO PROSSIMO PASSO</span>' +
@@ -200,7 +200,7 @@
     if ($('#episodeSearch')) $('#episodeSearch').value = '';
     seasonLoadToken++;
     AS.state.view = 'detail';
-    $('#topbar').classList.add('hidden');
+    $('#topbar').classList.remove('hidden');
     $('#view-detail').classList.remove('hidden');
     for (const v of $$('.tabbed')) v.classList.add('hidden');
     $('#view-home').classList.add('hidden');
@@ -210,7 +210,9 @@
     $('#detailPlot').textContent = record.plot || '';
     loadSeasonStrip(record);
     $('#detailPosterImg').src = record.posterUrl || '';
-    $('#detailBannerImg').src = record.bannerUrl || record.posterUrl || '';
+    const bannerImg = $('#detailBannerImg');
+    if (record.bannerUrl) bannerImg.src = record.bannerUrl;
+    else bannerImg.removeAttribute('src');
     $('#detailScroll').scrollTop = 0;
     $('#epGrid').innerHTML = '';
     $('#detailError').classList.add('hidden');

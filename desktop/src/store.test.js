@@ -34,6 +34,15 @@ test('watch store: save, update, complete, remove, quality, clear and persistenc
     snap = store.markCompleted(10);
     assert.equal(snap.continue.length, 0);
     assert.deepEqual(snap.watched, [10]);
+    const completedAt = store.removedContinueEntries()
+      .find((entry) => entry.episodeId === 10).removedAtMs;
+    assert.ok(completedAt > 2000);
+    snap = store.saveProgress({ ...base, updatedAt: completedAt });
+    assert.equal(snap.continue.length, 0);
+    assert.deepEqual(snap.watched, [10]);
+    snap = store.saveProgress({ ...base, updatedAt: completedAt + 1 });
+    assert.equal(snap.continue.length, 1);
+    assert.equal(store.removedContinueEntries().some((entry) => entry.episodeId === 10), false);
 
     // Remove + clear + quality preference.
     snap = store.saveProgress({ ...base, episodeId: 11, updatedAt: 3000 });

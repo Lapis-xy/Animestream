@@ -2,6 +2,7 @@ package com.animestream.tv
 
 import android.content.Intent
 import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.ContinueEntry
@@ -136,6 +137,17 @@ class UiSmokeTest {
         controller.pause().resume()
         assertEquals(View.VISIBLE, row.visibility)
         WatchStore.clearAll()
+    }
+
+    @Test
+    fun searchQuerySurvivesTabSwitch() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<View>(R.id.btnNavSearch).performClick()
+        val query = activity.findViewById<EditText>(R.id.etQuery)
+        query.setText("one piece")
+        activity.findViewById<View>(R.id.btnNavHome).performClick()
+        activity.findViewById<View>(R.id.btnNavSearch).performClick()
+        assertEquals("one piece", query.text.toString())
     }
 
     @Test

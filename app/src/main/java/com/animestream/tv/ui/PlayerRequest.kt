@@ -2,10 +2,13 @@ package com.animestream.tv.ui
 
 import android.content.Context
 import android.content.Intent
+import com.animestream.tv.data.AnimeRecord
 
 /**
  * Everything PlayerActivity needs to stream one episode. The signed URL has a 24h life;
  * videoId + quality let the player ask for a fresh one if it ever expires mid-playback.
+ * [recordJson] carries the anime metadata (type, statuses, episodeCount, anilistId) so the
+ * player can mirror the desktop's ending/movie completion and sibling-season cleanup.
  */
 data class PlayerRequest(
     val url: String,
@@ -21,7 +24,11 @@ data class PlayerRequest(
     val language: String,
     val positionMs: Long,
     val malId: Long = 0L,
+    val recordJson: String = "",
 ) {
+    fun record(): AnimeRecord? =
+        if (recordJson.isBlank()) null else runCatching { AnimeRecord.fromJson(recordJson) }.getOrNull()
+
     fun toIntent(context: Context): Intent =
         Intent(context, PlayerActivity::class.java).apply {
             putExtra(KEY_URL, url)
@@ -37,6 +44,7 @@ data class PlayerRequest(
             putExtra(KEY_LANGUAGE, language)
             putExtra(KEY_POSITION, positionMs)
             putExtra(KEY_MAL_ID, malId)
+            putExtra(KEY_RECORD, recordJson)
         }
 
     companion object {
@@ -53,6 +61,7 @@ data class PlayerRequest(
         const val KEY_LANGUAGE = "language"
         const val KEY_POSITION = "positionMs"
         const val KEY_MAL_ID = "malId"
+        const val KEY_RECORD = "recordJson"
 
         fun fromIntent(intent: Intent?): PlayerRequest? {
             val url = intent?.getStringExtra(KEY_URL) ?: return null
@@ -70,6 +79,7 @@ data class PlayerRequest(
                 language = intent.getStringExtra(KEY_LANGUAGE) ?: "",
                 positionMs = intent.getLongExtra(KEY_POSITION, 0L),
                 malId = intent.getLongExtra(KEY_MAL_ID, 0L),
+                recordJson = intent.getStringExtra(KEY_RECORD) ?: "",
             )
         }
     }

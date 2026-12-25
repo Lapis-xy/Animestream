@@ -18,6 +18,11 @@ if (!fs.existsSync(source)) {
   console.error('Manca dist/win-unpacked: esegui prima "npm run dist:dir".');
   process.exit(1);
 }
+const secretFile = path.join(source, 'resources', 'google-drive-client-secret.txt');
+if (!fs.existsSync(secretFile) || fs.readFileSync(secretFile, 'utf8').trim() === '') {
+  console.error('Manca il Google Drive client secret in dist/win-unpacked/resources: esegui "npm run dist:dir".');
+  process.exit(1);
+}
 if (fs.existsSync(target)) fs.rmSync(target, { force: true });
 
 const script = `Compress-Archive -Path '${source}\\*' -DestinationPath '${target}' -CompressionLevel Optimal -Force`;

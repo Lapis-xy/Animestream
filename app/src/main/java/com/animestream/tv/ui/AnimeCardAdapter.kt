@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.databinding.ItemAnimeCardBinding
@@ -22,11 +23,31 @@ class AnimeCardAdapter(
 ) : RecyclerView.Adapter<AnimeCardAdapter.VH>() {
 
     private val items = ArrayList<AnimeRecord>()
+    private var listStatus: String? = null
 
-    fun submit(list: List<AnimeRecord>) {
+    /** Replaces the list with minimal DiffUtil notifications, preserving scroll and focus. */
+    fun submit(list: List<AnimeRecord>, status: String? = null) {
+        val old = items.toList()
+        val oldStatus = listStatus
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        listStatus = status?.takeIf { it.isNotBlank() }
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = old.size
+            override fun getNewListSize(): Int = items.size
+            override fun areItemsTheSame(oldPosition: Int, newPosition: Int): Boolean {
+                val a = old[oldPosition]
+                val b = items[newPosition]
+                return if (a.id > 0L || b.id > 0L) a.id == b.id else a == b
+            }
+            override fun areContentsTheSame(oldPosition: Int, newPosition: Int): Boolean =
+                old[oldPosition] == items[newPosition] &&
+                    (oldStatus == null) == (listStatus == null)
+        }, false)
+        diff.dispatchUpdatesTo(this)
+        if (old.isNotEmpty() && oldStatus != listStatus) {
+            notifyItemRangeChanged(0, items.size)
+        }
     }
 
     /** Appends the next search page, skipping records already shown. */
@@ -65,7 +86,21 @@ class AnimeCardAdapter(
         b.tvTitle.text = item.title
         b.tvBadgeType.text = item.typeLabel()
         b.tvBadgeType.visibility = if (item.typeLabel().isEmpty()) View.GONE else View.VISIBLE
-        if (item.episodeCount > 0) {
+        val statusLabel = ListControls.statusBadge(listStatus ?: "")
+        if (statusLabel.isNotEmpty()) {
+            b.tvBadgeListStatus.text = statusLabel
+            b.tvBadgeListStatus.setTextColor(
+                when (listStatus) {
+                    ListControls.TAB_PLAN -> 0xFFE7CA8B.toInt()
+                    ListControls.TAB_COMPLETED -> 0xFF9BE2B5.toInt()
+                    else -> 0xFFCBE3FF.toInt()
+                }
+            )
+            b.tvBadgeListStatus.visibility = View.VISIBLE
+        } else {
+            b.tvBadgeListStatus.visibility = View.GONE
+        }
+        if (item.episodeCount > 0 && statusLabel.isEmpty()) {
             b.tvBadgeEp.text = "${item.episodeCount} ep"
             b.tvBadgeEp.visibility = View.VISIBLE
         } else {

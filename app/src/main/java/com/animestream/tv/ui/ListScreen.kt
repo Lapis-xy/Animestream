@@ -13,15 +13,21 @@ import com.animestream.tv.databinding.ScreenListBinding
 import com.animestream.tv.util.tvFocus
 
 /**
- * AnimeUnity-style "La mia lista" with synced category tabs:
- * Continua (episode progress) · Da vedere · In visione · Completati.
+ * AnimeUnity-style "La mia lista" matching desktop 1.9.0: header summary, four clickable
+ * stat cards, section title, category tabs, continue grid and status-badged saved grid.
  */
 class ListScreen(private val activity: MainActivity) : Screen {
 
     private val b = ScreenListBinding.inflate(LayoutInflater.from(activity))
     override val view: View get() = b.root
 
-    private enum class Tab { CONTINUE, PLAN, WATCHING, COMPLETED }
+    private enum class Tab(val key: String) {
+        CONTINUE(ListControls.TAB_CONTINUE),
+        WATCHING(ListControls.TAB_WATCHING),
+        PLAN(ListControls.TAB_PLAN),
+        COMPLETED(ListControls.TAB_COMPLETED),
+    }
+
     private var currentTab = Tab.CONTINUE
 
     private val continueAdapter = ContinueAdapter(
@@ -32,6 +38,11 @@ class ListScreen(private val activity: MainActivity) : Screen {
             SyncManager.requestSync()
             Toast.makeText(activity, "Rimosso da «Continua a guardare»", Toast.LENGTH_SHORT).show()
             refresh()
+            b.rvContinueList.post {
+                if (b.root.findFocus() == null && b.rvContinueList.visibility == View.VISIBLE) {
+                    b.rvContinueList.getChildAt(0)?.requestFocus()
+                }
+            }
         },
     )
 
@@ -41,9 +52,23 @@ class ListScreen(private val activity: MainActivity) : Screen {
         onClick = { openDetail(activity, it) },
     )
 
+    private val tabsByKey: Map<String, android.widget.TextView> get() = mapOf(
+        ListControls.TAB_CONTINUE to b.tabContinue,
+        ListControls.TAB_WATCHING to b.tabWatching,
+        ListControls.TAB_PLAN to b.tabPlan,
+        ListControls.TAB_COMPLETED to b.tabCompleted,
+    )
+
+    private val statsByKey: Map<String, View> get() = mapOf(
+        ListControls.TAB_CONTINUE to b.statCardContinue,
+        ListControls.TAB_WATCHING to b.statCardWatching,
+        ListControls.TAB_PLAN to b.statCardPlan,
+        ListControls.TAB_COMPLETED to b.statCardCompleted,
+    )
+
     init {
         val screenWidthDp = activity.resources.configuration.screenWidthDp
-        val continueCols = (screenWidthDp / 300).coerceIn(2, 3)
+        val continueCols = (screenWidthDp / 260).coerceIn(2, 4)
         val cols = (screenWidthDp / 160).coerceAtLeast(4)
         b.rvContinueList.layoutManager = GridLayoutManager(activity, continueCols)
         b.rvContinueList.adapter = continueAdapter
@@ -53,25 +78,37 @@ class ListScreen(private val activity: MainActivity) : Screen {
         b.rvAnimeGrid.adapter = animeGridAdapter
         b.rvAnimeGrid.itemAnimator = null
 
-        val tabs = listOf(
-            b.tabContinue to Tab.CONTINUE,
-            b.tabPlan to Tab.PLAN,
-            b.tabWatching to Tab.WATCHING,
-            b.tabCompleted to Tab.COMPLETED,
-        )
-        for ((chip, tab) in tabs) {
+        for ((key, chip) in tabsByKey) {
             chip.tvFocus(1.05f, false)
-            chip.setOnClickListener {
-                currentTab = tab
-                if (tab != Tab.CONTINUE) continueAdapter.removeMode = false
-                refresh()
-            }
+            chip.setOnClickListener { selectTab(key) }
         }
+        for ((key, stat) in statsByKey) {
+            stat.tvFocus(1.04f, false)
+            stat.setOnClickListener { selectTab(key) }
+        }
+
         b.btnListRemoveMode.tvFocus(1.05f, false)
         b.btnListRemoveMode.setOnClickListener {
-            continueAdapter.removeMode = !continueAdapter.removeMode
+            if (WatchStore.continueEntries().isEmpty()) {
+                continueAdapter.removeMode = false
+            } else {
+                continueAdapter.removeMode = !continueAdapter.removeMode
+            }
             refresh()
+            if (b.btnListRemoveMode.visibility == View.VISIBLE) b.btnListRemoveMode.requestFocus()
         }
+
+        b.btnListEmptyCta.tvFocus(1.04f, false)
+        b.btnListEmptyCta.setOnClickListener { activity.showTab(MainActivity.TAB_SEARCH) }
+
+        refresh()
+    }
+
+    private fun selectTab(key: String) {
+        val tab = Tab.values().firstOrNull { it.key == key } ?: return
+        currentTab = tab
+        if (tab != Tab.CONTINUE) continueAdapter.removeMode = false
+        refresh()
     }
 
     private fun refresh() {
@@ -80,21 +117,46 @@ class ListScreen(private val activity: MainActivity) : Screen {
         val watchingItems = WatchStore.savedAnimeByStatus(ListStatus.WATCHING)
         val completedItems = WatchStore.savedAnimeByStatus(ListStatus.COMPLETED)
 
-        b.tabContinue.text = "Continua (${continueItems.size})"
-        b.tabPlan.text = "Da vedere (${planItems.size})"
-        b.tabWatching.text = "In visione (${watchingItems.size})"
-        b.tabCompleted.text = "Completati (${completedItems.size})"
+        b.statContinue.text = ListControls.count(continueItems.size)
+        b.statWatching.text = ListControls.count(watchingItems.size)
+        b.statPlan.text = ListControls.count(planItems.size)
+        b.statCompleted.text = ListControls.count(completedItems.size)
+        b.tvListSummary.text = ListControls.summary(
+            continueItems.size,
+            watchingItems.size,
+            completedItems.size,
+        )
+        b.tvListSectionTitle.text = ListControls.sectionTitle(currentTab.key)
 
-        b.tabContinue.isSelected = currentTab == Tab.CONTINUE
-        b.tabPlan.isSelected = currentTab == Tab.PLAN
-        b.tabWatching.isSelected = currentTab == Tab.WATCHING
-        b.tabCompleted.isSelected = currentTab == Tab.COMPLETED
+        val tabLabels = mapOf(
+            ListControls.TAB_CONTINUE to "Continua",
+            ListControls.TAB_WATCHING to "In visione",
+            ListControls.TAB_PLAN to "Da vedere",
+            ListControls.TAB_COMPLETED to "Conclusi",
+        )
+        for ((key, chip) in tabsByKey) {
+            chip.text = tabLabels[key]
+            chip.isSelected = key == currentTab.key
+        }
+        for ((key, stat) in statsByKey) {
+            stat.isSelected = key == currentTab.key
+        }
+
+        val empty = ListControls.emptyCopy(currentTab.key)
+        b.tvListEmptyMark.text = empty.mark
+        b.tvListEmptyTitle.text = empty.title
+        b.tvListEmptyCopy.text = empty.message
+        b.btnListEmptyCta.text = empty.cta
 
         if (currentTab == Tab.CONTINUE) {
             if (continueItems.isEmpty()) continueAdapter.removeMode = false
+            b.continueSubheadingRow.visibility =
+                if (continueItems.isNotEmpty()) View.VISIBLE else View.GONE
+            b.tvContinueCount.text = ListControls.continueSubheading(continueItems.size)
             b.rvContinueList.visibility = View.VISIBLE
             b.rvAnimeGrid.visibility = View.GONE
-            b.btnListRemoveMode.visibility = if (continueItems.isNotEmpty()) View.VISIBLE else View.GONE
+            b.btnListRemoveMode.visibility =
+                if (continueItems.isNotEmpty()) View.VISIBLE else View.GONE
             b.btnListRemoveMode.isSelected = continueAdapter.removeMode
             b.btnListRemoveMode.text = if (continueAdapter.removeMode) "Fine" else "Rimuovi"
             b.tvListHint.text = if (continueAdapter.removeMode) {
@@ -103,10 +165,12 @@ class ListScreen(private val activity: MainActivity) : Screen {
                 "OK: riprendi  ·  «Rimuovi» o tieni premuto OK per eliminare"
             }
             continueAdapter.submit(continueItems)
-            b.tvEmpty.visibility = if (continueItems.isEmpty()) View.VISIBLE else View.GONE
-            b.tvEmpty.text = "Non hai ancora episodi da riprendere.\nApri un anime dalla Home e inizia a guardare."
+            val isEmpty = continueItems.isEmpty()
+            b.rvContinueList.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            b.listEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
         } else {
             b.btnListRemoveMode.visibility = View.GONE
+            b.continueSubheadingRow.visibility = View.GONE
             b.rvContinueList.visibility = View.GONE
             b.rvAnimeGrid.visibility = View.VISIBLE
             b.tvListHint.text = "OK: apri scheda  ·  tieni premuto OK: sposta o rimuovi"
@@ -116,14 +180,10 @@ class ListScreen(private val activity: MainActivity) : Screen {
                 Tab.COMPLETED -> completedItems
                 Tab.CONTINUE -> emptyList()
             }
-            animeGridAdapter.submit(list)
-            b.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-            b.tvEmpty.text = when (currentTab) {
-                Tab.PLAN -> "Nessun anime in «Da vedere».\nApri una scheda anime e premi «+ Da vedere»."
-                Tab.WATCHING -> "Nessun anime in «In visione».\nSposta un anime qui dalla scheda o tenendo premuto OK."
-                Tab.COMPLETED -> "Nessun anime in «Completati».\nSegna le serie finite dalla scheda anime."
-                Tab.CONTINUE -> ""
-            }
+            animeGridAdapter.submit(list, ListControls.statusBadge(currentTab.key))
+            val isEmpty = list.isEmpty()
+            b.rvAnimeGrid.visibility = if (isEmpty) View.GONE else View.VISIBLE
+            b.listEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
         }
     }
 
@@ -145,7 +205,17 @@ class ListScreen(private val activity: MainActivity) : Screen {
                 }
                 WatchStore.setAnimeStatus(record, newStatus)
                 SyncManager.requestSync()
-                val msg = if (newStatus == null) "Rimosso dalla lista" else "Spostato in «${ListStatus.label(newStatus)}»"
+                val msg = if (newStatus == null) {
+                    "Rimosso dalla lista"
+                } else {
+                    "Spostato in «${ListControls.statusBadge(
+                        when (newStatus) {
+                            ListStatus.PLAN -> ListControls.TAB_PLAN
+                            ListStatus.WATCHING -> ListControls.TAB_WATCHING
+                            else -> ListControls.TAB_COMPLETED
+                        }
+                    )}»"
+                }
                 Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                 refresh()
             }
@@ -160,11 +230,19 @@ class ListScreen(private val activity: MainActivity) : Screen {
     override fun onHidden() = Unit
 
     override fun focusInitial() {
-        when (currentTab) {
-            Tab.CONTINUE -> b.tabContinue
-            Tab.PLAN -> b.tabPlan
-            Tab.WATCHING -> b.tabWatching
-            Tab.COMPLETED -> b.tabCompleted
-        }.requestFocus()
+        if (currentTab == Tab.CONTINUE && continueAdapter.itemCountNow() > 0) {
+            val card = b.rvContinueList.getChildAt(0)
+            if (card != null) {
+                card.requestFocus()
+            } else {
+                b.rvContinueList.post {
+                    if (currentTab == Tab.CONTINUE && b.rvContinueList.visibility == View.VISIBLE) {
+                        b.rvContinueList.getChildAt(0)?.requestFocus()
+                    }
+                }
+            }
+            return
+        }
+        tabsByKey[currentTab.key]?.requestFocus()
     }
 }

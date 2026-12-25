@@ -30,13 +30,13 @@
     if (!view) return;
     view.innerHTML =
       '<div id="searchHeader">' +
-        '<div class="search-field"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">' +
-          '<path fill="currentColor" d="M10.5 3a7.5 7.5 0 1 0 4.64 13.39l4.24 4.24 1.41-1.41-4.24-4.24A7.5 7.5 0 0 0 10.5 3zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11z"/>' +
+        '<div class="search-field"><svg class="ui-icon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">' +
+          '<circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" />' +
         '</svg><input id="searchInput" class="input focusable" type="text" spellcheck="false" autocomplete="off" ' +
-          'placeholder="Cerca un anime…  (premi OK per la tastiera)" />' +
-          '<button id="btnClearSearch" class="search-clear hidden focusable" type="button" aria-label="Cancella ricerca">×</button></div>' +
-        '<button id="btnSearch" class="btn search-submit focusable" type="button"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
-          '<path fill="currentColor" d="M10.5 3a7.5 7.5 0 1 0 4.64 13.39l4.24 4.24 1.41-1.41-4.24-4.24A7.5 7.5 0 0 0 10.5 3z"/>' +
+          'placeholder="Cerca un anime…" />' +
+          '<button id="btnClearSearch" class="search-clear hidden focusable" type="button" aria-label="Cancella ricerca"><svg class="ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></div>' +
+        '<button id="btnSearch" class="btn search-submit focusable" type="button"><svg class="ui-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+          '<circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" />' +
         '</svg>Cerca</button>' +
       '</div>' +
       '<div id="searchFilters">' +
@@ -45,8 +45,7 @@
         '<button id="chipDub" class="chip focusable" type="button" aria-pressed="false">Doppiati (ITA)</button>' +
         '<button id="chipSub" class="chip focusable" type="button" aria-pressed="false">Sottotitolati</button>' +
         '<button id="btnAdvancedFilters" class="chip advanced-toggle focusable" type="button" aria-expanded="false" aria-controls="advancedSearch">' +
-          'Filtri avanzati <span aria-hidden="true">⌄</span></button>' +
-        '<span class="advanced-hint">(genere, anno, studio)</span>' +
+          'Filtri avanzati <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" width="12" height="12"><path d="m6 9 6 6 6-6" /></svg></span></button>' +
       '</div>' +
       '<div id="advancedSearch" class="advanced-search hidden">' +
         '<label>Genere<select id="filterGenre" class="focusable"><option value="">Tutti</option></select></label>' +
@@ -55,7 +54,6 @@
         '<label>Ordina per<select id="filterSort" class="focusable">' +
           '<option value="">Rilevanza</option><option value="title">Titolo A–Z</option>' +
           '<option value="year">Anno più recente</option><option value="score">Voto più alto</option></select></label>' +
-        '<span class="advanced-note">I filtri si applicano ai titoli caricati</span>' +
         '<button id="resetAdvancedFilters" class="btn btn-ghost focusable" type="button">Azzera filtri</button>' +
       '</div>' +
       '<div id="searchStatus" class="mono"></div>' +
@@ -252,7 +250,7 @@
       : '';
     grid.innerHTML = items.length
       ? items.map((rec) => AS.cardHtml(rec)).join('') + more
-      : '<div class="search-empty"><span class="search-empty-mark">⌕</span><strong>' +
+      : '<div class="search-empty"><span class="search-empty-mark"><svg class="ui-icon" viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /><path d="m8.5 8.5 4 4M12.5 8.5l-4 4" /></svg></span><strong>' +
         (state.items.length ? 'Nessun anime corrisponde ai filtri selezionati' : 'Nessun risultato trovato') +
         '</strong><span>Prova a modificare la ricerca o dai un’occhiata a questi titoli:</span>' +
         '<div class="search-suggestions">' +
@@ -372,7 +370,7 @@
       state.items = [];
       renderGrid();
       const msg = AS.cleanError(result.error) || 'Errore di rete';
-      if (status) status.textContent = '⚠ ' + msg + ' — premi Invio per riprovare';
+      if (status) status.textContent = 'Errore: ' + msg + ' - premi Invio per riprovare';
       setStatusAction(() => doSearch());
     }
   }
@@ -415,7 +413,7 @@
       const status = $('#searchStatus');
       if (status) {
         status.textContent =
-          '⚠ ' + msg + ' · ' + state.items.length + ' titoli — premi Invio per riprovare';
+          'Errore: ' + msg + ' - ' + state.items.length + ' titoli - premi Invio per riprovare';
       }
       setStatusAction(() => loadNextPage());
     }

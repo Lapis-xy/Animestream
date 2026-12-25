@@ -39,7 +39,7 @@
 
   function returnFromPlayer(fromDetail) {
     AS.state.view = fromDetail ? 'detail' : (AS.state.tab || 'home');
-    $('#topbar').classList.toggle('hidden', fromDetail);
+    $('#topbar').classList.remove('hidden');
     if (fromDetail) {
       $('#view-detail').classList.remove('hidden');
       AS.detail.refreshWatchMarks();
@@ -74,6 +74,7 @@
   }
 
   async function init() {
+    document.body.classList.add('sidebar-app');
     $$('.nav[data-tab]').forEach((el) => el.addEventListener('click', () => showTab(el.getAttribute('data-tab'))));
     $('#accountChip').addEventListener('click', () => showTab('settings'));
     window.addEventListener('keydown', onKeyDown);

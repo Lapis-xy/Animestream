@@ -57,17 +57,6 @@ class SyncCodecTest {
     }
 
     @Test
-    fun avatarPayloadRoundTripsAndMergePreservesTheNewestImageOrRemoval() {
-        val image = SyncPayload(avatarData = "bG9jYWw=", avatarUpdatedAtMs = 100L)
-        val newerImage = SyncPayload(avatarData = "cmVtb3Rl", avatarUpdatedAtMs = 200L)
-        val removal = SyncPayload(avatarUpdatedAtMs = 300L)
-
-        assertEquals(image, SyncPayloadCodec.decode(SyncPayloadCodec.encode(image)))
-        assertEquals(newerImage, SyncMergePolicy.merge(image, newerImage).copy(updatedAtMs = 0L))
-        assertEquals(removal, SyncMergePolicy.merge(newerImage, removal).copy(updatedAtMs = 0L))
-    }
-
-    @Test
     fun gzipKeepsThePayloadSmall() {
         val many = SyncPayload(
             version = 1,
@@ -110,6 +99,15 @@ class SyncCodecTest {
         val drive = session.copy(refreshToken = "refresh-1", expiresAtMs = 9_999_999L)
         assertEquals(drive, AuthTokenCodec.decode(AuthTokenCodec.encode(drive)))
     }
+
+    @Test
+    fun avatarFieldsRoundTripOnlyWhenPresent() {
+        val withAvatar = payload().copy(avatarData = "aGVsbG8=", avatarUpdatedAtMs = 1234L)
+        assertEquals(withAvatar, SyncPayloadCodec.decode(SyncPayloadCodec.encode(withAvatar)))
+        val without = SyncPayloadCodec.decode(SyncPayloadCodec.encode(payload()))!!
+        assertEquals("", without.avatarData)
+        assertEquals(0L, without.avatarUpdatedAtMs)
+    }
 }
 
 class SyncMergePolicyTest {
@@ -120,7 +118,7 @@ class SyncMergePolicyTest {
         position: Long = 1_000L,
         duration: Long = 10_000L,
     ) = ContinueEntry(
-        animeId = 1,
+        animeId = id,
         slug = "s",
         title = "t",
         posterUrl = "p",
@@ -206,6 +204,38 @@ class SyncMergePolicyTest {
         assertEquals(SyncMergePolicy.MAX_WATCHED, merged.watchedIds.size)
         assertTrue(merged.watchedIds.contains(3500L))
         assertFalse(merged.watchedIds.contains(1L))
+    }
+
+    @Test
+    fun duplicateAnimeEntriesCollapseAndAddRemovalTombstones() {
+        val newer = entry(101, 500L).copy(animeId = 12)
+        val older = entry(102, 400L).copy(animeId = 12)
+        val other = entry(103, 300L).copy(animeId = 13)
+        val local = SyncPayload(continueEntries = listOf(newer, older, other), updatedAtMs = 600L)
+        val remote = SyncPayload()
+        val merged = SyncMergePolicy.merge(local, remote)
+        assertEquals(listOf(101L, 103L), merged.continueEntries.map { it.episodeId })
+        val tomb = merged.removedContinue.single { it.episodeId == 102L }
+        assertEquals(601L, tomb.removedAtMs)
+        assertEquals(601L, merged.updatedAtMs)
+        assertEquals(merged, SyncMergePolicy.merge(remote, local))
+    }
+
+    @Test
+    fun avatarMergeUsesTimestampThenLexicographicTieBreak() {
+        val local = SyncPayload(avatarData = "BBB", avatarUpdatedAtMs = 100L)
+        val older = SyncPayload(avatarData = "AAA", avatarUpdatedAtMs = 90L)
+        assertEquals(local.avatarData, SyncMergePolicy.merge(local, older).avatarData)
+        assertEquals(100L, SyncMergePolicy.merge(older, local).avatarUpdatedAtMs)
+
+        val tieRemote = SyncPayload(avatarData = "CCC", avatarUpdatedAtMs = 100L)
+        assertEquals("CCC", SyncMergePolicy.merge(local, tieRemote).avatarData)
+        assertEquals("CCC", SyncMergePolicy.merge(tieRemote, local).avatarData)
+
+        val newer = SyncPayload(avatarData = "", avatarUpdatedAtMs = 200L)
+        val merged = SyncMergePolicy.merge(local, newer)
+        assertEquals("", merged.avatarData)
+        assertEquals(200L, merged.avatarUpdatedAtMs)
     }
 }
 

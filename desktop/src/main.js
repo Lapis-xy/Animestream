@@ -25,14 +25,39 @@ function envOr(name, fallback) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
 }
 
-function bundledGoogleClientSecret() {
-  const file = path.join(process.resourcesPath, 'google-drive-client-secret.txt');
+function localGoogleClientSecret() {
+  const propertiesFile = path.resolve(__dirname, '..', '..', 'local.properties');
   try {
-    return fs.readFileSync(file, 'utf8').trim();
+    const lines = fs.readFileSync(propertiesFile, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const separator = line.indexOf('=');
+      if (separator < 0 || line.trim().startsWith('#')) continue;
+      if (line.slice(0, separator).trim() !== 'animestream.googleDriveClientSecret') continue;
+      const value = line.slice(separator + 1).trim();
+      if (value) return value;
+    }
   } catch (error) {
-    if (error && error.code === 'ENOENT') return '';
-    throw error;
+    if (!error || error.code !== 'ENOENT') throw error;
   }
+  return '';
+}
+
+function bundledGoogleClientSecret() {
+  const candidates = [
+    // Packaged build: extraResources copies the secret next to app.asar.
+    path.join(process.resourcesPath, 'google-drive-client-secret.txt'),
+    // Development run (`npm start`): allow the same local inputs used by the build script.
+    path.join(__dirname, '..', 'build', 'google-drive-client-secret.txt'),
+  ];
+  for (const file of candidates) {
+    try {
+      const value = fs.readFileSync(file, 'utf8').trim();
+      if (value) return value;
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') throw error;
+    }
+  }
+  return localGoogleClientSecret();
 }
 
 function accountState() {
@@ -135,7 +160,7 @@ function registerIpc() {
   ipcMain.handle('api:episodePage', (_e, animeId, start) => api.episodePage(Number(animeId), Number(start) || 1));
   ipcMain.handle('api:episodes', (_e, animeId, knownCount) => api.episodes(Number(animeId), Number(knownCount) || 0));
   ipcMain.handle('api:renditions', (_e, episodeId, videoId) => api.renditions(Number(episodeId), Number(videoId)));
-  ipcMain.handle('api:resolve', (_e, videoId, quality) => api.resolve(Number(videoId), Number(quality)));
+  ipcMain.handle('api:resolve', (_e, videoId, quality) => api.resolvePlayable(Number(videoId), Number(quality)));
   ipcMain.handle('api:trailer', (_e, anilistId) => api.trailer(Number(anilistId)));
 
   // ---------------------------------------------------------------- watch state
@@ -177,7 +202,10 @@ function registerIpc() {
   ipcMain.handle('account:loginBegin', async () => {
     if (!backend) throw new Error('Sincronizzazione cloud non configurata in questa build.');
     if (!backend.clientId || !backend.clientSecret) {
-      throw new Error('Google Drive non configurato: imposta ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET e riavvia l’app.');
+      throw new Error(
+        'Google Drive non configurato: imposta ANIMESTREAM_GOOGLE_DRIVE_CLIENT_SECRET oppure ' +
+        'animestream.googleDriveClientSecret in local.properties e riavvia l’app.'
+      );
     }
     return auth.beginDeviceLogin(backend);
   });

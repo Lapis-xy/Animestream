@@ -1,6 +1,7 @@
 package com.animestream.tv
 
 import android.app.Application
+import com.animestream.tv.data.AnimeRecord
 import com.animestream.tv.data.AuthRepository
 import com.animestream.tv.data.AuthSession
 import com.animestream.tv.data.AuthTokenCodec
@@ -11,11 +12,14 @@ import com.animestream.tv.data.DeviceTokenResult
 import com.animestream.tv.data.EpisodeCache
 import com.animestream.tv.data.EpisodeCacheStore
 import com.animestream.tv.data.EpisodeIndexEntry
+import com.animestream.tv.data.ListStatus
+import com.animestream.tv.data.RemovedContinueEntry
 import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.SyncOutcome
 import com.animestream.tv.data.SyncPayload
 import com.animestream.tv.data.SyncPayloadCodec
 import com.animestream.tv.data.WatchStore
+import com.animestream.tv.util.AvatarStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,8 +91,8 @@ class WatchStoreSyncTest {
         SyncManager.setBackend(backend)
     }
 
-    private fun entry(episodeId: Long, updatedAt: Long, position: Long = 1_000L) = ContinueEntry(
-        animeId = 12,
+    private fun entry(episodeId: Long, updatedAt: Long, position: Long = 1_000L, animeId: Long = 12) = ContinueEntry(
+        animeId = animeId,
         slug = "one-piece",
         title = "One Piece",
         posterUrl = "p",
@@ -150,8 +154,8 @@ class WatchStoreSyncTest {
         )
         backend.remote = SyncPayloadCodec.encode(remote)
 
-        WatchStore.markCompleted(101L)
-        WatchStore.saveProgress(entry(202, updatedAt = 300L, position = 1_500L))
+        WatchStore.markCompleted(55L)
+        WatchStore.saveProgress(entry(202, updatedAt = 300L, position = 1_500L, animeId = 13))
         assertTrue(SyncManager.isDirty())
 
         AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
@@ -166,12 +170,12 @@ class WatchStoreSyncTest {
         val localCont = WatchStore.continueEntries()
         assertEquals(9_000L, localCont.first { it.episodeId == 101L }.positionMs)
         assertTrue(localCont.any { it.episodeId == 202L })
-        assertEquals(listOf(2L, 3L, 101L), WatchStore.watchedIds())
+        assertEquals(listOf(2L, 3L, 55L), WatchStore.watchedIds())
 
         // Remote copy is the uploaded merged payload.
         val uploaded = SyncPayloadCodec.decode(backend.remote!!)!!
         assertEquals(localCont, uploaded.continueEntries)
-        assertEquals(listOf(2L, 3L, 101L), uploaded.watchedIds)
+        assertEquals(listOf(2L, 3L, 55L), uploaded.watchedIds)
         assertEquals(1180, uploaded.episodeIndex.first { it.animeId == 12L }.totalEpisodes)
         assertEquals("One Piece", uploaded.episodeIndex.first { it.animeId == 12L }.title)
 
@@ -242,6 +246,142 @@ class WatchStoreSyncTest {
         assertEquals("new-token", backend.lastToken)
         assertEquals("new-token", AuthRepository.session()!!.token)
         assertEquals("rt-1", AuthRepository.session()!!.refreshToken)
+    }
+
+    @Test
+    fun saveProgressCollapsesSameAnimeAddsTombstonesAndBlocksStaleResurrection() {
+        SyncManager.clearDirty()
+        WatchStore.saveProgress(entry(101, updatedAt = 500L, animeId = 13))
+        WatchStore.saveProgress(entry(202, updatedAt = 300L, position = 1_500L, animeId = 13))
+        assertEquals(listOf(202L), WatchStore.continueEntries().map { it.episodeId })
+        val replaced = WatchStore.removedContinueEntries().first { it.episodeId == 101L }
+        assertTrue(replaced.removedAtMs > 501L)
+        assertEquals(ListStatus.WATCHING, WatchStore.savedStatusOf(13L))
+        assertTrue(SyncManager.isDirty())
+
+        // Completing the episode leaves a removal tombstone newer than the old save.
+        WatchStore.markCompleted(202L)
+        assertTrue(WatchStore.continueEntries().isEmpty())
+        val completed = WatchStore.removedContinueEntries().first { it.episodeId == 202L }
+        assertTrue(completed.removedAtMs > 300L)
+        assertTrue(WatchStore.isWatched(202L))
+
+        // A stale save cannot resurrect it, and invalid ids are ignored.
+        WatchStore.saveProgress(entry(202, updatedAt = 1L))
+        WatchStore.saveProgress(entry(0L, updatedAt = 9_000L))
+        assertTrue(WatchStore.continueEntries().isEmpty())
+        assertEquals(listOf(202L), WatchStore.watchedIds())
+    }
+
+    @Test
+    fun setAnimeStatusValidatesStatusAndIgnoresInvalidId() {
+        WatchStore.setAnimeStatus(record(77L), "watching", nowMs = 100L)
+        assertEquals(ListStatus.WATCHING, WatchStore.savedStatusOf(77L))
+        WatchStore.setAnimeStatus(record(77L), "not-a-status", nowMs = 200L)
+        assertEquals(ListStatus.REMOVED, WatchStore.savedAnimeEntries(includeRemoved = true).first().status)
+        assertNull(WatchStore.savedStatusOf(77L))
+        WatchStore.setAnimeStatus(record(0L), "watching", nowMs = 300L)
+        assertEquals(1, WatchStore.savedAnimeEntries(includeRemoved = true).size)
+    }
+
+    @Test
+    fun applyMergedCollapsesDuplicateAnimesAndWritesRemovalTombstones() {
+        val payload = SyncPayload(
+            continueEntries = listOf(
+                entry(901, updatedAt = 500L, animeId = 21),
+                entry(902, updatedAt = 400L, animeId = 21),
+                entry(903, updatedAt = 300L, animeId = 22),
+            ),
+            removedContinue = listOf(RemovedContinueEntry(904L, 1L)),
+            updatedAtMs = 100L,
+        )
+        WatchStore.applyMerged(payload)
+        assertEquals(listOf(901L, 903L), WatchStore.continueEntries().map { it.episodeId })
+        val tomb = WatchStore.removedContinueEntries().first { it.episodeId == 902L }
+        assertTrue(tomb.removedAtMs > 500L)
+        assertTrue(WatchStore.removedContinueEntries().any { it.episodeId == 904L })
+        assertTrue(WatchStore.updatedAt() >= tomb.removedAtMs)
+    }
+
+    @Test
+    fun playerPreferenceDefaultsAndTimingValidation() {
+        assertFalse(WatchStore.volumeBoostEnabled())
+        assertFalse(WatchStore.autoPlayNext())
+        assertEquals(WatchStore.AUTO_NEXT_ENDING_END, WatchStore.autoNextTiming())
+        WatchStore.setAutoNextTiming("garbage")
+        assertEquals(WatchStore.AUTO_NEXT_ENDING_END, WatchStore.autoNextTiming())
+        WatchStore.setAutoNextTiming(WatchStore.AUTO_NEXT_ENDING_START)
+        assertEquals(WatchStore.AUTO_NEXT_ENDING_START, WatchStore.autoNextTiming())
+        WatchStore.setVolumeBoostEnabled(true)
+        WatchStore.setAutoPlayNext(true)
+        assertTrue(WatchStore.volumeBoostEnabled())
+        assertTrue(WatchStore.autoPlayNext())
+    }
+
+    @Test
+    fun localAvatarChangeIsTimestampedAndUploaded() = runBlocking {
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        assertTrue(AvatarStore.applySyncedSnapshot(app, TINY_PNG_BASE64, 100L))
+        SyncManager.markAvatarChanged()
+        val first = SyncManager.avatarUpdatedAtMs()
+        assertTrue(first > 100L)
+        assertTrue(SyncManager.isDirty())
+        SyncManager.markAvatarChanged()
+        val second = SyncManager.avatarUpdatedAtMs()
+        assertTrue(second > first)
+
+        val outcome = SyncManager.syncNow()
+        assertTrue(outcome is SyncOutcome.Synced)
+        assertFalse(SyncManager.isDirty())
+        val uploaded = SyncPayloadCodec.decode(backend.remote!!)!!
+        assertEquals(second, uploaded.avatarUpdatedAtMs)
+        assertTrue(uploaded.avatarData.isNotEmpty())
+        assertEquals(second, SyncManager.avatarUpdatedAtMs())
+    }
+
+    @Test
+    fun newerRemoteEmptyAvatarRemovesLocalImage() = runBlocking {
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        assertTrue(AvatarStore.applySyncedSnapshot(app, TINY_PNG_BASE64, 100L))
+        SyncManager.markAvatarChanged()
+        val localAt = SyncManager.avatarUpdatedAtMs()
+        val remoteAt = localAt + 50L
+        backend.remote = SyncPayloadCodec.encode(
+            SyncPayload(avatarData = "", avatarUpdatedAtMs = remoteAt, updatedAtMs = remoteAt)
+        )
+        assertTrue(SyncManager.syncNow() is SyncOutcome.Synced)
+        assertFalse(AvatarStore.hasCustomAvatar(app))
+        assertEquals(remoteAt, SyncManager.avatarUpdatedAtMs())
+    }
+
+    @Test
+    fun invalidSyncedAvatarFailsSyncAndKeepsLocalState() = runBlocking {
+        AuthRepository.saveSession(AuthSession("acc", "Marco", "tok", 1L))
+        backend.remote = SyncPayloadCodec.encode(
+            SyncPayload(avatarData = "not-valid-base64!", avatarUpdatedAtMs = 999L, updatedAtMs = 999L)
+        )
+        val error = try {
+            SyncManager.syncNow()
+            null
+        } catch (e: Exception) {
+            e
+        }
+        assertTrue(error is IllegalStateException)
+        assertEquals("Immagine profilo sincronizzata non valida", error!!.message)
+        assertFalse(AvatarStore.hasCustomAvatar(app))
+    }
+
+    private fun record(id: Long) = AnimeRecord(
+        id = id, slug = "s-$id", title = "Anime $id", type = "tv", year = "2020", score = "8",
+        plot = "", genres = emptyList(), studios = emptyList(), posterUrl = "p",
+        bannerUrl = "b", posterColor = "", languages = listOf("ita"), statuses = emptyList(),
+        episodeCount = 12, anilistId = null, malId = null,
+    )
+
+    private companion object {
+        // 1x1 PNG decoded and re-encoded as JPEG by AvatarStore.
+        const val TINY_PNG_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
     }
 }
 

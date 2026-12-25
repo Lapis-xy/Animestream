@@ -50,6 +50,18 @@
             android:layout_gravity="bottom|end"
             android:layout_margin="6dp"
             android:background="@drawable/bg_badge_ep" />
+
+        <TextView
+            android:id="@+id/tvBadgeListStatus"
+            style="@style/Badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:background="@drawable/bg_badge_list_status"
+            android:textColor="#CBE3FF"
+            android:textSize="9sp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <TextView

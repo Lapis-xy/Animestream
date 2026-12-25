@@ -132,11 +132,21 @@ object WatchStore {
     private const val KEY_SKIP_MODE = "aniskip_mode_v1"
     private const val KEY_SKIP_ED = "aniskip_include_ed_v1"
     private const val KEY_SKIP_RECAP = "aniskip_include_recap_v1"
+    private const val KEY_VOLUME_BOOST = "volume_boost_enabled_v1"
+    private const val KEY_AUTO_PLAY_NEXT = "auto_play_next_v1"
+    private const val KEY_AUTO_NEXT_TIMING = "auto_next_timing_v1"
     private const val KEY_UPDATED_AT = "updated_at_v1"
     private const val MAX_CONTINUE = 40
     private const val MAX_REMOVED_CONTINUE = 200
     private const val MAX_WATCHED = 3000
     private const val MAX_SAVED_ANIME = 500
+
+    const val AUTO_NEXT_ENDING_START = "ending-start"
+    const val AUTO_NEXT_ENDING_END = "ending-end"
+    private val VALID_AUTO_NEXT_TIMINGS = setOf(AUTO_NEXT_ENDING_START, AUTO_NEXT_ENDING_END)
+    private val VALID_LIST_STATUSES = setOf(
+        ListStatus.PLAN, ListStatus.WATCHING, ListStatus.COMPLETED, ListStatus.REMOVED,
+    )
 
     private var prefs: SharedPreferences? = null
 
@@ -167,11 +177,72 @@ object WatchStore {
 
     @Synchronized
     fun saveProgress(entry: ContinueEntry) {
-        val list = continueEntries().filter { it.episodeId != entry.episodeId }.toMutableList()
-        list.add(0, entry)
-        writeContinue(list.take(MAX_CONTINUE))
+        if (entry.episodeId <= 0L) return
+        val now = System.currentTimeMillis()
+        val clean = entry.copy(
+            positionMs = entry.positionMs.coerceAtLeast(0L),
+            durationMs = entry.durationMs.coerceAtLeast(0L),
+            updatedAt = if (entry.updatedAt > 0L) entry.updatedAt else now,
+        )
+
+        // A completed/removed episode cannot be resurrected by a stale save.
+        val tombstone = removedContinueEntries().firstOrNull { it.episodeId == clean.episodeId }
+        if (tombstone != null && tombstone.removedAtMs >= clean.updatedAt) return
+
+        val current = continueEntries()
+        val replaced = current.filter {
+            it.episodeId != clean.episodeId && clean.animeId > 0L && it.animeId == clean.animeId
+        }
+        val replacedIds = replaced.mapTo(HashSet()) { it.episodeId }
+        val next = ArrayList<ContinueEntry>().apply {
+            add(clean)
+            for (item in current) {
+                if (item.episodeId == clean.episodeId || item.episodeId in replacedIds) continue
+                add(item)
+            }
+        }
+        writeContinue(next.take(MAX_CONTINUE))
+
+        if (replaced.isNotEmpty()) {
+            var removedAt = maxOf(now, clean.updatedAt)
+            for (item in replaced) removedAt = maxOf(removedAt, item.updatedAt + 1L)
+            addRemovalTombstones(replaced, removedAt)
+        }
+
+        // Playing an episode moves the anime into "In visione".
+        if (clean.animeId > 0L) {
+            val saved = savedAnimeEntries(includeRemoved = true)
+            val existing = saved.firstOrNull { it.animeId == clean.animeId }
+            val record = existing?.toRecord() ?: AnimeRecord(
+                id = clean.animeId,
+                slug = clean.slug,
+                title = clean.title,
+                type = "",
+                year = "",
+                score = "",
+                plot = "",
+                genres = emptyList(),
+                studios = emptyList(),
+                posterUrl = clean.posterUrl,
+                bannerUrl = "",
+                posterColor = "",
+                languages = emptyList(),
+                statuses = emptyList(),
+                episodeCount = 0,
+                anilistId = null,
+                malId = if (clean.malId > 0L) clean.malId else null,
+            )
+            val updatedSaved = ArrayList<SavedAnimeEntry>().apply {
+                add(0, SavedAnimeEntry(clean.animeId, record.toJson(), ListStatus.WATCHING, now))
+                for (item in saved) {
+                    if (item.animeId != clean.animeId) add(item)
+                }
+            }
+            writeSavedAnime(updatedSaved.take(MAX_SAVED_ANIME))
+        }
+
         val removed = removedContinueEntries()
-        val kept = removed.filter { it.episodeId != entry.episodeId || it.removedAtMs > entry.updatedAt }
+        val kept = removed.filter { it.episodeId != clean.episodeId || it.removedAtMs > clean.updatedAt }
         if (kept.size != removed.size) writeRemovedContinue(kept)
         markChanged()
     }
@@ -219,9 +290,21 @@ object WatchStore {
 
     @Synchronized
     fun markCompleted(episodeId: Long) {
+        if (episodeId <= 0L) return
         val current = continueEntries()
+        val completedAt = maxOf(
+            System.currentTimeMillis(),
+            current.filter { it.episodeId == episodeId }.maxOfOrNull { it.updatedAt + 1L } ?: 0L,
+        )
         val filtered = current.filter { it.episodeId != episodeId }
         if (filtered.size != current.size) writeContinue(filtered)
+        val removed = ArrayList<RemovedContinueEntry>().apply {
+            add(RemovedContinueEntry(episodeId, completedAt))
+            for (item in removedContinueEntries()) {
+                if (item.episodeId != episodeId) add(item)
+            }
+        }
+        writeRemovedContinue(removed.take(MAX_REMOVED_CONTINUE))
         val watched = watchedIdsInternal().toMutableList()
         watched.remove(episodeId)
         watched.add(episodeId)
@@ -273,10 +356,11 @@ object WatchStore {
 
     @Synchronized
     fun setAnimeStatus(record: AnimeRecord, status: String?, nowMs: Long = System.currentTimeMillis()) {
+        if (record.id <= 0L) return
         val current = savedAnimeEntries(includeRemoved = true)
             .filter { it.animeId != record.id }
             .toMutableList()
-        val finalStatus = status ?: ListStatus.REMOVED
+        val finalStatus = if (status != null && status in VALID_LIST_STATUSES) status else ListStatus.REMOVED
         val json = if (finalStatus == ListStatus.REMOVED) "" else record.toJson()
         current.add(0, SavedAnimeEntry(record.id, json, finalStatus, nowMs))
         writeSavedAnime(current.take(MAX_SAVED_ANIME))
@@ -294,21 +378,97 @@ object WatchStore {
     @Synchronized
     fun applyMerged(payload: SyncPayload) {
         val prefs = p()
-        val removedMap = payload.removedContinue.associate { it.episodeId to it.removedAtMs }
-        val filteredContinue = payload.continueEntries
-            .distinctBy { it.episodeId }
-            .filter { e -> (removedMap[e.episodeId] ?: Long.MIN_VALUE) < e.updatedAt }
-            .take(MAX_CONTINUE)
-        writeContinue(filteredContinue)
-        writeRemovedContinue(payload.removedContinue.distinctBy { it.episodeId }.take(MAX_REMOVED_CONTINUE))
-        val watched = payload.watchedIds.filter { it > 0L }.distinct().sorted().takeLast(MAX_WATCHED)
-        if (payload.savedAnime.isNotEmpty()) {
-            writeSavedAnime(payload.savedAnime.distinctBy { it.animeId }.take(MAX_SAVED_ANIME))
+        val removedMap = HashMap<Long, Long>()
+        for (entry in payload.removedContinue) {
+            if (entry.episodeId > 0L) removedMap[entry.episodeId] = entry.removedAtMs
         }
+
+        val candidates = payload.continueEntries
+            .filter { it.episodeId > 0L }
+            .map {
+                it.copy(
+                    positionMs = it.positionMs.coerceAtLeast(0L),
+                    durationMs = it.durationMs.coerceAtLeast(0L),
+                )
+            }
+            .sortedWith(compareByDescending<ContinueEntry> { it.updatedAt }.thenByDescending { it.episodeId })
+
+        val seenEpisodes = HashSet<Long>()
+        val eligible = ArrayList<ContinueEntry>()
+        for (entry in candidates) {
+            if (!seenEpisodes.add(entry.episodeId)) continue
+            val removedAt = removedMap[entry.episodeId]
+            if (removedAt == null || removedAt < entry.updatedAt) eligible.add(entry)
+        }
+
+        val collapsed = collapseContinueEntries(eligible)
+        val collapsedEntries = collapsed.first
+        val collapsedRemoved = collapsed.second
+        val collapseTimestamp = if (collapsedRemoved.isNotEmpty()) {
+            maxOf(
+                System.currentTimeMillis(),
+                collapsedRemoved.maxOf { it.updatedAt + 1L },
+            )
+        } else {
+            0L
+        }
+        for (entry in collapsedRemoved) {
+            val previous = removedMap[entry.episodeId] ?: 0L
+            removedMap[entry.episodeId] = maxOf(previous, collapseTimestamp)
+        }
+
+        val removedContinue = removedMap.entries
+            .map { RemovedContinueEntry(it.key, it.value) }
+            .sortedWith(compareByDescending<RemovedContinueEntry> { it.removedAtMs }.thenByDescending { it.episodeId })
+            .take(MAX_REMOVED_CONTINUE)
+
+        val watched = payload.watchedIds.filter { it > 0L }.distinct().sorted().takeLast(MAX_WATCHED)
+        val savedAnime = payload.savedAnime
+            .filter { it.animeId > 0L }
+            .distinctBy { it.animeId }
+            .take(MAX_SAVED_ANIME)
+
+        writeContinue(collapsedEntries)
+        writeRemovedContinue(removedContinue)
+        if (savedAnime.isNotEmpty()) writeSavedAnime(savedAnime)
         prefs.edit()
             .putString(KEY_WATCHED, JSONArray(watched).toString())
-            .putLong(KEY_UPDATED_AT, maxOf(updatedAt(), payload.updatedAtMs))
+            .putLong(KEY_UPDATED_AT, maxOf(updatedAt(), payload.updatedAtMs, collapseTimestamp))
             .apply()
+    }
+
+    private fun collapseContinueEntries(entries: List<ContinueEntry>): Pair<List<ContinueEntry>, List<ContinueEntry>> {
+        val sorted = entries.sortedWith(
+            compareByDescending<ContinueEntry> { it.updatedAt }.thenByDescending { it.episodeId }
+        )
+        val episodeIds = HashSet<Long>()
+        val animeIds = HashSet<Long>()
+        val kept = ArrayList<ContinueEntry>()
+        val removed = ArrayList<ContinueEntry>()
+        for (entry in sorted) {
+            if (!episodeIds.add(entry.episodeId)) continue
+            if (entry.animeId > 0L && animeIds.contains(entry.animeId)) {
+                removed.add(entry)
+                continue
+            }
+            if (entry.animeId > 0L) animeIds.add(entry.animeId)
+            kept.add(entry)
+            if (kept.size > MAX_CONTINUE) kept.removeAt(kept.lastIndex)
+        }
+        return kept to removed
+    }
+
+    private fun addRemovalTombstones(entries: List<ContinueEntry>, removedAtMs: Long) {
+        val timestamps = LinkedHashMap<Long, Long>()
+        for (item in removedContinueEntries()) timestamps[item.episodeId] = item.removedAtMs
+        for (entry in entries) {
+            timestamps[entry.episodeId] = maxOf(removedAtMs, timestamps[entry.episodeId] ?: 0L)
+        }
+        val updated = timestamps.entries
+            .map { RemovedContinueEntry(it.key, it.value) }
+            .sortedWith(compareByDescending<RemovedContinueEntry> { it.removedAtMs }.thenByDescending { it.episodeId })
+            .take(MAX_REMOVED_CONTINUE)
+        writeRemovedContinue(updated)
     }
 
     @Synchronized
@@ -338,6 +498,29 @@ object WatchStore {
 
     fun setSkipIncludeRecap(enabled: Boolean) {
         p().edit().putBoolean(KEY_SKIP_RECAP, enabled).apply()
+    }
+
+    fun volumeBoostEnabled(): Boolean = p().getBoolean(KEY_VOLUME_BOOST, false)
+
+    fun setVolumeBoostEnabled(enabled: Boolean) {
+        p().edit().putBoolean(KEY_VOLUME_BOOST, enabled).apply()
+    }
+
+    fun autoPlayNext(): Boolean = p().getBoolean(KEY_AUTO_PLAY_NEXT, false)
+
+    fun setAutoPlayNext(enabled: Boolean) {
+        p().edit().putBoolean(KEY_AUTO_PLAY_NEXT, enabled).apply()
+    }
+
+    fun autoNextTiming(): String {
+        val value = p().getString(KEY_AUTO_NEXT_TIMING, AUTO_NEXT_ENDING_END)
+        return if (value in VALID_AUTO_NEXT_TIMINGS) value!! else AUTO_NEXT_ENDING_END
+    }
+
+    fun setAutoNextTiming(timing: String) {
+        if (timing in VALID_AUTO_NEXT_TIMINGS) {
+            p().edit().putString(KEY_AUTO_NEXT_TIMING, timing).apply()
+        }
     }
 
     @VisibleForTesting

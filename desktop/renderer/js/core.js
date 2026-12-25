@@ -48,7 +48,8 @@
     return !!(record && Array.isArray(record.languages) && record.languages.some((l) => String(l).toLowerCase() === 'ita'));
   };
 
-  AS.metaLine = function (record) {
+  AS.metaLine = function (record, opts) {
+    const includeScore = !opts || opts.includeScore !== false;
     const parts = [];
     const type = AS.typeLabel(record && record.type);
     if (type) parts.push(type);
@@ -58,7 +59,7 @@
     const year = String((record && record.year) || '').trim();
     if (year) parts.push(year);
     const score = String((record && record.score) || '').trim();
-    if (score && score !== '0' && score !== '0.0') parts.push('★ ' + score);
+    if (includeScore && score && score !== '0' && score !== '0.0') parts.push('★ ' + score);
     const epCount = Number((record && record.episodeCount) || 0);
     if (epCount > 0) parts.push(epCount + ' ep');
     if (AS.isDubbed(record)) parts.push('DUB');
@@ -194,6 +195,14 @@
     },
     true
   );
+
+  const POSTER_FALLBACK =
+    '<span class="poster-fallback" aria-hidden="true">' +
+      '<svg class="ui-icon" viewBox="0 0 24 24" width="32" height="32">' +
+        '<rect x="3" y="4" width="18" height="16" rx="3" />' +
+        '<path d="m10 8.5 5 3.5-5 3.5z" />' +
+      '</svg>' +
+    '</span>';
 
   AS.imgHtml = function (url, alt, cls) {
     if (!url) return '';
@@ -405,10 +414,7 @@
         imgEl.classList.add('hidden');
         imgEl.removeAttribute('src');
       }
-      if (initEl) {
-        initEl.textContent = account && account.initial ? account.initial : '+';
-        initEl.classList.remove('hidden');
-      }
+      if (initEl) initEl.classList.remove('hidden');
     }
   }
 
@@ -755,6 +761,7 @@
     const epCount = Number(rec.episodeCount) || 0;
     let html = '<div class="card focusable" tabindex="0" data-anime-id="' + esc(rec.id) + '">';
     html += '<div class="card-poster">';
+    html += POSTER_FALLBACK;
     html += AS.imgHtml(rec.posterUrl, rec.title);
     if (label) html += '<span class="badge badge-type">' + esc(label) + '</span>';
     if (dubbed) html += '<span class="badge badge-dub">DUB</span>';
@@ -776,16 +783,16 @@
     const epLabel = String(entry.episodeNumber || '').trim() ? 'EP ' + String(entry.episodeNumber).trim() : 'EP';
     const remaining = AS.remainingLabel(entry.positionMs, entry.durationMs);
     let html = '<div class="cont-card focusable" tabindex="0" data-episode-id="' + esc(entry.episodeId) + '" data-anime-id="' + esc(entry.animeId) + '">';
-    html += '<div class="cont-poster">' + AS.imgHtml(entry.posterUrl, entry.title) +
+    html += '<div class="cont-poster">' + POSTER_FALLBACK + AS.imgHtml(entry.posterUrl, entry.title) +
       '<div class="cont-play"><div class="cont-play-inner"><svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg></div></div></div>';
     html += '<div class="cont-body">';
     html += '<div class="cont-top">';
     html += '<span class="cont-badge ep">' + esc(epLabel) + '</span>';
     if (lang) html += '<span class="cont-badge lang' + (lang === 'ITA' ? ' ita' : '') + '">' + esc(lang) + '</span>';
     if (entry.quality > 0) html += '<span class="cont-quality">' + esc(entry.quality) + 'p</span>';
-    html += '<button type="button" class="cont-remove" tabindex="-1" data-remove-episode="' + esc(entry.episodeId) + '">✕</button>';
+    html += '<button type="button" class="cont-remove" tabindex="-1" data-remove-episode="' + esc(entry.episodeId) + '" aria-label="Rimuovi dai progressi" title="Rimuovi dai progressi"><svg class="ui-icon" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg><span class="cont-remove-text">Rimuovi</span></button>';
     html += '</div>';
-    html += '<div class="cont-title">' + esc(entry.title) + '</div>';
+    html += '<div class="cont-title" title="' + esc(entry.title) + '">' + esc(entry.title) + '</div>';
     html += '<div class="cont-spacer"></div>';
     html += '<div class="cont-times"><span class="cont-time">' + esc(AS.continueTime(entry.positionMs, entry.durationMs)) + '</span>' +
       (remaining ? '<span class="cont-remaining">' + esc(remaining) + '</span>' : '') + '</div>';
@@ -800,7 +807,11 @@
     $$('.cont-card', root).forEach((card) => {
       const inRemove = card.classList.contains('remove-mode');
       const btn = $('.cont-remove', card);
-      if (btn) btn.textContent = inRemove ? 'Rimuovi ✕' : '✕';
+      if (btn) {
+        const label = inRemove ? 'Rimuovi episodio' : 'Rimuovi dai progressi';
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+      }
     });
   };
 })();

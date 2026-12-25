@@ -272,6 +272,8 @@ function saveProgress(entry) {
   const clean = normalizeContinue(entry);
   if (!clean) return snapshot();
   if (!(clean.updatedAt > 0)) clean.updatedAt = Date.now();
+  const completedRemoval = state.removedContinue.find((removed) => removed.episodeId === clean.episodeId);
+  if (completedRemoval && completedRemoval.removedAtMs >= clean.updatedAt) return snapshot();
   const replaced = state.continue.filter((e) =>
     e.episodeId !== clean.episodeId && clean.animeId > 0 && e.animeId === clean.animeId
   );
@@ -334,7 +336,17 @@ function removeContinueByAnime(animeId, nowMs = Date.now()) {
 
 function markCompleted(episodeId) {
   const id = num(episodeId);
+  const completedAt = Math.max(
+    Date.now(),
+    ...state.continue
+      .filter((entry) => entry.episodeId === id)
+      .map((entry) => entry.updatedAt + 1)
+  );
   state.continue = state.continue.filter((e) => e.episodeId !== id);
+  state.removedContinue = [
+    { episodeId: id, removedAtMs: completedAt },
+    ...state.removedContinue.filter((entry) => entry.episodeId !== id),
+  ].slice(0, MAX_REMOVED_CONTINUE);
   state.watched = state.watched.filter((w) => w !== id);
   state.watched.push(id);
   if (state.watched.length > MAX_WATCHED) state.watched = state.watched.slice(state.watched.length - MAX_WATCHED);

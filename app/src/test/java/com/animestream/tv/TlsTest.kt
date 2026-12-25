@@ -63,6 +63,41 @@ class TlsTest {
         cert.checkValidity(java.util.Date(1_800_000_000_000L))
     }
 
+    private fun rawCert(name: String): X509Certificate {
+        val candidates = listOf(
+            File("src/main/res/raw/$name"),
+            File("app/src/main/res/raw/$name"),
+        )
+        val file = candidates.first { it.isFile }
+        return file.inputStream().use { input ->
+            CertificateFactory.getInstance("X.509").generateCertificate(input) as X509Certificate
+        }
+    }
+
+    @Test
+    fun bundledRootsCoverEveryLiveChainAndAreSelfSigned() {
+        // Live chains (checked Dec 2026):
+        //  - animeunity.cv / img.animeunity.cv -> YE2 -> Root YE -> ISRG Root X2 (cross-signed by X1)
+        //  - video CDN *.vix-content.net -> R36 -> Sectigo R46 (cross-signed by USERTrust)
+        //  - graphql.anilist.co -> WE1 -> GTS Root R4 (cross-signed by GlobalSign Root CA)
+        // Android 5.1 only knows the old USERTrust/GlobalSign roots, so the modern anchors are bundled.
+        val expected = mapOf(
+            "isrg_root_x1.pem" to "ISRG Root X1",
+            "isrg_root_x2.pem" to "ISRG Root X2",
+            "sectigo_r46.pem" to "Sectigo Public Server Authentication Root R46",
+            "gts_root_r4.pem" to "GTS Root R4",
+        )
+        val subjects = HashSet<String>()
+        for ((file, cn) in expected) {
+            val root = rawCert(file)
+            assertTrue("$file subject", root.subjectX500Principal.name.contains(cn))
+            assertEquals("$file self-signed", root.subjectX500Principal, root.issuerX500Principal)
+            root.checkValidity(java.util.Date(1_800_000_000_000L))
+            subjects.add(root.subjectX500Principal.name)
+        }
+        assertEquals(expected.size, subjects.size)
+    }
+
     @Test
     fun compositeTrustManagerAcceptsWhenAnyManagerAccepts() {
         val strict = FakeTrustManager(fail = true, issuers = arrayOf(cert))

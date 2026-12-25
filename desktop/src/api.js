@@ -508,7 +508,98 @@ async function resolve(videoId, quality) {
     if (parsed) return parsed;
     throw new Error('Risposta di redirect non valida');
   }
-  throw new Error(`Risoluzione non riuscita (HTTP ${res.status})`);
+  const error = new Error(`Risoluzione non riuscita (HTTP ${res.status})`);
+  error.status = res.status;
+  throw error;
+}
+
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+// The signed MP4 CDN occasionally answers 503 on one edge even though the URL is valid.
+// A small range GET both validates the edge and exposes whether a fresh resolve is needed.
+function probeStream(url, { timeoutMs = 8000 } = {}) {
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolvePromise(result);
+    };
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (e) {
+      finish({ ok: false, status: 0, error: 'URL non valido' });
+      return;
+    }
+    const req = https.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Accept': '*/*',
+          'Range': 'bytes=0-1023',
+          'Referer': baseUrl() + '/',
+        },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const type = String(res.headers['content-type'] || '').toLowerCase();
+        const result = () => {
+          const validStatus = status === 200 || status === 206;
+          const validType = !type || type.startsWith('video/') || type.includes('octet-stream');
+          return { ok: validStatus && validType, status, contentType: type };
+        };
+        res.on('end', () => finish(result()));
+        res.on('aborted', () => finish({ ok: false, status, error: 'connessione interrotta' }));
+        res.on('error', (error) => finish({ ok: false, status, error: error.message }));
+        res.resume();
+      }
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')));
+    req.on('error', (error) => finish({ ok: false, status: 0, error: error.message }));
+    req.end();
+  });
+}
+
+function retryableStreamFailure(error) {
+  const status = Number(error && error.status) || 0;
+  return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+async function resolvePlayable(videoId, quality, {
+  attempts = 4,
+  resolveStream = resolve,
+  streamProbe = probeStream,
+} = {}) {
+  const maxAttempts = Math.max(Number(attempts) || 1, 1);
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const stream = await resolveStream(videoId, quality);
+      const probe = await streamProbe(stream.url);
+      if (probe.ok) return stream;
+      lastError = new Error(probe.status
+        ? `Stream non disponibile (HTTP ${probe.status})`
+        : probe.error || 'errore di rete');
+      lastError.status = probe.status;
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt >= maxAttempts || !retryableStreamFailure(lastError)) break;
+    await sleep(500 * attempt);
+  }
+  const status = Number(lastError && lastError.status) || 0;
+  const detail = status
+    ? 'HTTP ' + status
+    : (lastError && lastError.message) || 'errore di rete';
+  throw new Error(`Stream non disponibile al momento (${detail}). Riprova tra qualche secondo.`);
 }
 
 function trailer(anilistId) {
@@ -562,6 +653,8 @@ module.exports = {
   episodes,
   renditions,
   resolve,
+  probeStream,
+  resolvePlayable,
   trailer,
   parseRecord,
   parseArchive,

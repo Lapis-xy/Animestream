@@ -56,7 +56,7 @@ test('live: archive -> episodes -> renditions -> signed URL -> CDN bytes', async
   }
 
   const quality = renditions[0].quality;
-  const stream = await api.resolve(track.id, quality);
+  const stream = await api.resolvePlayable(track.id, quality);
   assert.ok(stream.url.startsWith('https://'));
   assert.equal(stream.quality, quality);
   assert.ok(stream.expiresAtSec > Math.floor(Date.now() / 1000));

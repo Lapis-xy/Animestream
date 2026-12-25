@@ -3,6 +3,7 @@ package com.animestream.tv.ui
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -28,14 +31,17 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.animestream.tv.R
+import com.animestream.tv.data.AniListApi
 import com.animestream.tv.data.AniSkipApi
 import com.animestream.tv.data.AniSkipParser
 import com.animestream.tv.data.AnimeUnityApi
 import com.animestream.tv.data.ContinueEntry
 import com.animestream.tv.data.EpisodeRepository
 import com.animestream.tv.data.HttpClient
+import com.animestream.tv.data.ListStatus
 import com.animestream.tv.data.QualityPolicy
 import com.animestream.tv.data.SkipInterval
+import com.animestream.tv.data.SkipIntervalType
 import com.animestream.tv.data.SkipMode
 import com.animestream.tv.data.SyncManager
 import com.animestream.tv.data.WatchStore
@@ -43,6 +49,7 @@ import com.animestream.tv.databinding.ActivityPlayerBinding
 import com.animestream.tv.util.Format
 import com.animestream.tv.util.PlaybackPolicy
 import com.animestream.tv.util.PlayerBufferPolicy
+import com.animestream.tv.util.PlayerKeyPolicy
 import com.animestream.tv.util.StreamFormat
 import com.animestream.tv.util.tvFocus
 import kotlinx.coroutines.CancellationException
@@ -50,15 +57,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * VLC-inspired pure streaming player for Fire TV.
+ * VLC-inspired pure streaming player for Fire TV, ported from the 1.9.0 desktop client.
  *
- * - Controls auto-hide reliably while playing (fixing the old bug where focus trapped the bar).
+ * - Controls auto-hide reliably while playing, stay visible while paused or scrubbing.
  * - Bottom bar includes VLC orange seekbar, -10s / Play-Pause / +10s, Next Episode, Skip Intro
- *   (+85s), and a gear button to switch stream quality in-place without leaving the video.
- * - Remote shortcuts: OK = play/pause (or activate focused control), ◀ ▶ = ±10s (hold ▶ = +85s),
- *   ▼/▲ = reveal/navigate controls, Back = hide controls or exit.
+ *   (+85s), volume mute / down / up (up to 150% when "Boost volume" is enabled in Settings),
+ *   and a gear button to switch stream quality in-place without leaving the video.
+ * - Ending shortcuts from AniSkip mark the episode watched at the start of the ending and show
+ *   the orange next-episode prompt there (hidden again when rewinding before the ending); movies
+ *   are marked watched in their final 15 seconds. Auto-play starts a 5 second countdown at the
+ *   start or at the end of the ending depending on the user's preference.
+ * - Remote shortcuts: OK = play/pause (or start the next episode when its prompt is visible),
+ *   ◀ ▶ = ±10s (hold ▶ = +85s), ▼/▲ = reveal/navigate controls, Back = hide controls or exit.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -71,8 +88,8 @@ class PlayerActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var started = false
     private var completed = false
-    private var retried = false
     private var lastSavedAt = 0L
+    private var progressSaveScheduled = false
     private var rightKeyDownAt = 0L
     private var overlayVisible = false
     private var qualityDialogOpen = false
@@ -84,10 +101,20 @@ class PlayerActivity : ComponentActivity() {
 
     private enum class AutoPlayState { IDLE, SEARCHING, COUNTDOWN }
     private var autoPlayState = AutoPlayState.IDLE
-    private var autoPlaySecondsLeft = 0
     private var autoPlayImmediate = false
     private var pendingNext: PlayerRequest? = null
     private var nextJob: Job? = null
+    private var nextRequestPending = false
+    private var resumeOnStart = false
+    private var endingPromptShown = false
+    private var overlayEndingPrompt = false
+    private var autoNextCountdownTriggered = false
+    private var countdownDeadlineMs = 0L
+
+    /** Background resolution of the next episode, started near the end of the current one. */
+    private var prefetchJob: Job? = null
+    private var prefetchedForEpisodeId = -1L
+    private var prefetchedNext: PlayerRequest? = null
 
     private var skipJob: Job? = null
     private var skipFetchedForEpisodeId: Long = -1L
@@ -95,19 +122,36 @@ class PlayerActivity : ComponentActivity() {
     private var activeSkipInterval: SkipInterval? = null
     private val autoSkippedKeys = HashSet<String>()
     private val dismissedSkipKeys = HashSet<String>()
+    private var siblingCleanupJob: Job? = null
+
+    // Stream/seek recovery (mirrors desktop same-quality retry -> lower-quality fallback).
+    private var sameQualityRetryAttempted = false
+    private var streamErrorShown = false
+    private var recoveryInProgress = false
+    private var fallbackQualities: ArrayDeque<Int>? = null
+    private var streamRecoveryResetAtPos = 0L
+    private var seekRecoveryTargetMs: Long? = null
+    private var seekRecoveryAttempts = 0
+
+    // Volume: 0..1 directly on ExoPlayer, >1 through a LoudnessEnhancer up to 150%.
+    private var volumeLevel = 1.0f
+    private var lastAudibleVolume = 1.0f
+    private var muted = false
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId = Int.MIN_VALUE
+    private var audioGainError: String? = null
 
     private val progressTick = object : Runnable {
         override fun run() {
             updateProgress()
+            onTimeProgress()
             handler.postDelayed(this, 500)
         }
     }
 
-    private val saveTick = object : Runnable {
-        override fun run() {
-            saveProgress(force = false)
-            handler.postDelayed(this, 5_000)
-        }
+    private val saveProgressRunnable = Runnable {
+        progressSaveScheduled = false
+        saveProgress(force = false)
     }
 
     private val hideOverlay = Runnable {
@@ -119,17 +163,20 @@ class PlayerActivity : ComponentActivity() {
 
     private val hidePulse = Runnable { b.tvPulse.visibility = View.GONE }
 
-    private val autoPlayTick = object : Runnable {
-        override fun run() {
-            if (autoPlayState != AutoPlayState.COUNTDOWN) return
-            autoPlaySecondsLeft--
-            if (autoPlaySecondsLeft <= 0) {
-                launchPendingNext()
-                return
-            }
-            updateNextOverlay()
-            handler.postDelayed(this, 1_000)
+    private val nextCountdownTick = Runnable { updateNextCountdown() }
+
+    private val streamRecoveryResetTick = Runnable {
+        val exo = player ?: return@Runnable
+        if (exo.playbackState == Player.STATE_READY && exo.isPlaying &&
+            exo.currentPosition - streamRecoveryResetAtPos >= STREAM_STABLE_STEP_MS
+        ) {
+            sameQualityRetryAttempted = false
+            streamErrorShown = false
         }
+    }
+
+    private val seekRecoveryTick = Runnable {
+        seekRecoveryTick()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +200,12 @@ class PlayerActivity : ComponentActivity() {
             "Referer" to AnimeUnityApi.baseUrl + "/",
             "Origin" to AnimeUnityApi.baseUrl,
         )
-        val httpFactory = OkHttpDataSource.Factory(HttpClient.media)
+        // The media client is resolved lazily on ExoPlayer's loader thread, so opening the
+        // player never builds the TLS stack on the main thread.
+        val lazyMediaCalls = object : okhttp3.Call.Factory {
+            override fun newCall(request: okhttp3.Request): okhttp3.Call = HttpClient.media.newCall(request)
+        }
+        val httpFactory = OkHttpDataSource.Factory(lazyMediaCalls)
             .setDefaultRequestProperties(headers)
 
         val resolvingFactory = ResolvingDataSource.Factory(httpFactory) { spec ->
@@ -181,8 +233,13 @@ class PlayerActivity : ComponentActivity() {
             .setTargetBufferBytes(profile.targetBufferBytes)
             .build()
 
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val exo = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
             .build()
         player = exo
         b.playerView.player = exo
@@ -192,15 +249,26 @@ class PlayerActivity : ComponentActivity() {
                 when (playbackState) {
                     Player.STATE_READY -> {
                         val dur = exo.duration
-                        if (!started && autoPlayState == AutoPlayState.IDLE) {
+                        if (!started) {
                             started = true
-                            if (req.positionMs > 5_000 && (dur <= 0 || req.positionMs < dur - 3_000)) {
+                            if (pendingSeekTargetMs == null &&
+                                req.positionMs > 5_000L &&
+                                (dur <= 0L || req.positionMs < dur - 3_000L)
+                            ) {
                                 performSeekTo(req.positionMs, dur)
                             }
                         }
-                        if (dur > 0 && autoPlayState == AutoPlayState.IDLE) {
+                        if (dur > 0L) {
                             maybeFetchSkipTimes(dur)
+                            maybePrefetchNext(dur)
                         }
+                        if (pendingSeekTargetMs != null &&
+                            abs(exo.currentPosition - pendingSeekTargetMs!!) <= SEEK_SETTLE_TOLERANCE_MS
+                        ) {
+                            pendingSeekTargetMs = null
+                            cancelSeekRecovery()
+                        }
+                        promptForNextAtEnding(exo.currentPosition.coerceAtLeast(0L))
                     }
                     Player.STATE_ENDED -> onEpisodeEnded()
                 }
@@ -210,38 +278,33 @@ class PlayerActivity : ComponentActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updatePlayPauseIcon(isPlaying)
                 updateProgress()
-                if (isPlaying) scheduleHideOverlay(AUTO_HIDE_MS) else handler.removeCallbacks(hideOverlay)
+                if (isPlaying) {
+                    scheduleHideOverlay(AUTO_HIDE_MS)
+                    scheduleStreamRecoveryReset()
+                    cancelSeekRecovery()
+                } else {
+                    handler.removeCallbacks(hideOverlay)
+                }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                applyVolumeLevel()
+                updateVolumeControl()
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val pos = pendingSeekTargetMs
-                    ?: dpadScrubTargetMs
-                    ?: exo.currentPosition.takeIf { it > 0L }
-                    ?: lastKnownPositionMs
-                if (!retried) {
-                    retried = true
-                    Toast.makeText(this@PlayerActivity, "Indirizzo scaduto o stream non valido: lo rinnovo…", Toast.LENGTH_SHORT).show()
-                    lifecycleScope.launch {
-                        val fresh = withContext(Dispatchers.IO) { refresher.refreshNow() }
-                        pendingSeekTargetMs = pos.takeIf { it > 0L }
-                        pendingSeekDeadlineMs = SystemClock.uptimeMillis() + PENDING_SEEK_HOLD_MS
-                        exo.setMediaSource(createMediaSource(fresh))
-                        exo.prepare()
-                        exo.seekTo(pos)
-                        exo.playWhenReady = true
-                    }
-                } else {
-                    Toast.makeText(this@PlayerActivity, "Riproduzione non riuscita (${error.errorCodeName})", Toast.LENGTH_LONG).show()
-                    finish()
-                }
+                handlePlayerError(error)
             }
         })
 
         b.overlayNext.visibility = View.GONE
+        b.btnNextStart.isEnabled = false
+        b.btnNextStart.alpha = DISABLED_ALPHA
+        b.btnNextStart.setOnClickListener { requestNextImmediately() }
 
         onBackPressedDispatcher.addCallback(this) {
             when {
-                autoPlayState != AutoPlayState.IDLE -> cancelAutoPlay()
+                autoPlayState != AutoPlayState.IDLE || nextRequestPending -> cancelAutoPlay()
                 overlayVisible -> setOverlayVisible(false)
                 b.btnFloatingSkip.visibility == View.VISIBLE && activeSkipInterval != null -> {
                     activeSkipInterval?.let { dismissedSkipKeys.add(skipKey(it)) }
@@ -253,10 +316,15 @@ class PlayerActivity : ComponentActivity() {
 
         // Start with focus on root so Android doesn't pin focus on a bottom-bar button.
         b.playerRoot.requestFocus()
+        volumeLevel = volumeLevel.coerceAtMost(maxVolume())
+        lastAudibleVolume = lastAudibleVolume.coerceIn(0f, maxVolume())
+        applyVolumeLevel()
+        updateVolumeControl()
         exo.setMediaSource(createMediaSource(req.url))
         exo.prepare()
         exo.playWhenReady = true
 
+        clearSiblingSeasonProgress(req)
         showOverlay(autoHideMs = AUTO_HIDE_MS)
     }
 
@@ -304,15 +372,7 @@ class PlayerActivity : ComponentActivity() {
             }
         })
 
-        val controls = listOf(
-            b.btnSkipIntro,
-            b.btnRewind,
-            b.btnPlayPause,
-            b.btnForward,
-            b.btnNextEpisode,
-            b.btnQuality,
-        )
-        for (v in controls) {
+        for (v in controlViews()) {
             v.tvFocus(1.06f, false)
             v.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus && overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
@@ -337,6 +397,18 @@ class PlayerActivity : ComponentActivity() {
         b.btnNextEpisode.setOnClickListener {
             jumpToNextEpisode()
         }
+        b.btnMute.setOnClickListener {
+            toggleMute()
+            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
+        }
+        b.btnVolumeDown.setOnClickListener {
+            changeVolume(-VOLUME_STEP)
+            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
+        }
+        b.btnVolumeUp.setOnClickListener {
+            changeVolume(VOLUME_STEP)
+            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
+        }
         b.btnQuality.setOnClickListener {
             openQualityPicker()
         }
@@ -352,6 +424,9 @@ class PlayerActivity : ComponentActivity() {
         b.btnPlayPause,
         b.btnForward,
         b.btnNextEpisode,
+        b.btnMute,
+        b.btnVolumeDown,
+        b.btnVolumeUp,
         b.btnQuality,
     )
 
@@ -360,36 +435,54 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!::req.isInitialized) return
+        handler.removeCallbacks(progressTick)
         handler.post(progressTick)
-        handler.postDelayed(saveTick, 5_000)
+        if (resumeOnStart && autoPlayState == AutoPlayState.IDLE) {
+            resumeOnStart = false
+            // Coming back from background: resume only if playback was running when we left.
+            player?.play()
+        }
         if (overlayVisible) scheduleHideOverlay(AUTO_HIDE_MS)
     }
 
     override fun onStop() {
         super.onStop()
         handler.removeCallbacks(progressTick)
-        handler.removeCallbacks(saveTick)
-        handler.removeCallbacks(autoPlayTick)
+        handler.removeCallbacks(saveProgressRunnable)
+        progressSaveScheduled = false
+        handler.removeCallbacks(nextCountdownTick)
         handler.removeCallbacks(hideOverlay)
+        handler.removeCallbacks(streamRecoveryResetTick)
+        handler.removeCallbacks(seekRecoveryTick)
         if (!::req.isInitialized) return
-        if (autoPlayState != AutoPlayState.IDLE) {
+        if (autoPlayState != AutoPlayState.IDLE || nextRequestPending) {
             nextJob?.cancel()
+            nextJob = null
+            nextRequestPending = false
             autoPlayState = AutoPlayState.IDLE
             pendingNext = null
+            clearNextCountdown()
+            autoNextCountdownTriggered = false
+            autoPlayImmediate = false
             hideNextOverlay()
             saveProgress(force = true)
             finish()
             return
         }
+        val wasPlaying = player?.playWhenReady == true
         saveProgress(force = true)
         SyncManager.requestSync()
+        resumeOnStart = wasPlaying && player?.playbackState != Player.STATE_ENDED
         player?.pause()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         nextJob?.cancel()
+        prefetchJob?.cancel()
         skipJob?.cancel()
+        siblingCleanupJob?.cancel()
+        releaseLoudnessEnhancer()
         handler.removeCallbacksAndMessages(null)
         if (::b.isInitialized) b.playerView.player = null
         player?.release()
@@ -428,6 +521,123 @@ class PlayerActivity : ComponentActivity() {
         }
     } catch (t: Throwable) {
         0L
+    }
+
+    // ------------------------------------------------------------------ // VOLUME
+
+    private fun isVolumeBoostEnabled(): Boolean = WatchStore.volumeBoostEnabled()
+
+    private fun maxVolume(): Float = if (isVolumeBoostEnabled()) MAX_VOLUME else 1f
+
+    private fun errorText(e: Throwable?): String? =
+        e?.let { it.localizedMessage?.takeIf { msg -> msg.isNotBlank() } ?: it.message?.takeIf { msg -> msg.isNotBlank() } }
+
+    private fun ensureLoudnessEnhancer(): Boolean {
+        if (!isVolumeBoostEnabled()) {
+            audioGainError = "boost volume disattivato"
+            return false
+        }
+        if (loudnessEnhancer != null && loudnessSessionId != Int.MIN_VALUE) return true
+        val sessionId = player?.audioSessionId ?: 0
+        if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) {
+            audioGainError = "sessione audio non pronta"
+            return false
+        }
+        releaseLoudnessEnhancer()
+        return try {
+            val enhancer = LoudnessEnhancer(sessionId)
+            loudnessEnhancer = enhancer
+            loudnessSessionId = sessionId
+            audioGainError = null
+            true
+        } catch (t: Throwable) {
+            audioGainError = errorText(t) ?: "errore audio"
+            false
+        }
+    }
+
+    private fun releaseLoudnessEnhancer() {
+        try {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        } catch (_: Throwable) {
+        }
+        loudnessEnhancer = null
+        loudnessSessionId = Int.MIN_VALUE
+    }
+
+    private fun applyVolumeLevel() {
+        val exo = player ?: return
+        val max = maxVolume()
+        if (volumeLevel > max) volumeLevel = max
+        if (lastAudibleVolume > max) lastAudibleVolume = max
+        val effective = if (muted) 0f else min(volumeLevel, max)
+        if (effective > 1.0f) {
+            if (ensureLoudnessEnhancer()) {
+                exo.volume = 1f
+                val gainMb = (2000.0 * log10(effective.toDouble())).toInt()
+                try {
+                    loudnessEnhancer?.setTargetGain(gainMb)
+                    loudnessEnhancer?.enabled = true
+                } catch (t: Throwable) {
+                    audioGainError = errorText(t) ?: "errore audio"
+                    try {
+                        loudnessEnhancer?.enabled = false
+                    } catch (_: Throwable) {
+                    }
+                    exo.volume = 1f
+                }
+            } else {
+                exo.volume = 1f
+            }
+        } else {
+            try {
+                loudnessEnhancer?.enabled = false
+            } catch (_: Throwable) {
+            }
+            exo.volume = effective.coerceIn(0f, 1f)
+        }
+    }
+
+    private fun changeVolume(delta: Float) {
+        val requested = (volumeLevel + delta).coerceIn(0f, maxVolume())
+        if (requested > 1.0f && !ensureLoudnessEnhancer()) {
+            Toast.makeText(
+                this,
+                "Volume oltre il 100% non disponibile: ${audioGainError ?: "errore audio"}",
+                Toast.LENGTH_SHORT,
+            ).show()
+            updateVolumeControl()
+            return
+        }
+        volumeLevel = min(maxVolume(), requested)
+        muted = volumeLevel <= 0f
+        if (volumeLevel > 0f) lastAudibleVolume = volumeLevel
+        applyVolumeLevel()
+        updateVolumeControl()
+        pulse("Volume ${Math.round(volumeLevel * 100)}%")
+    }
+
+    private fun toggleMute() {
+        if (muted || volumeLevel <= 0f) {
+            if (volumeLevel <= 0f) {
+                volumeLevel = min(if (lastAudibleVolume > 0f) lastAudibleVolume else 1f, maxVolume())
+            }
+            muted = false
+        } else {
+            lastAudibleVolume = volumeLevel
+            muted = true
+        }
+        applyVolumeLevel()
+        updateVolumeControl()
+        pulse(if (muted) "Volume 0%" else "Volume ${Math.round(volumeLevel * 100)}%")
+    }
+
+    private fun updateVolumeControl() {
+        val silent = muted || volumeLevel <= 0f
+        b.btnMute.setImageResource(if (silent) R.drawable.ic_volume_off else R.drawable.ic_volume_on)
+        b.btnMute.contentDescription = if (silent) "Attiva audio" else "Disattiva audio"
+        b.btnMute.isSelected = !silent
     }
 
     // ------------------------------------------------------------------ // QUALITY PICKER
@@ -509,36 +719,362 @@ class PlayerActivity : ComponentActivity() {
             )
             refresher = StreamRefresher(req)
             started = false
-            retried = false
             dpadScrubTargetMs = null
+            resetSeekRecovery()
             pendingSeekTargetMs = resumePosMs.takeIf { it > 0L }
             pendingSeekDeadlineMs = SystemClock.uptimeMillis() + PENDING_SEEK_HOLD_MS
+            // The prefetched next episode may have been resolved at the old quality.
+            prefetchJob?.cancel()
+            prefetchJob = null
+            prefetchedForEpisodeId = -1L
+            prefetchedNext = null
+            resetStreamRecovery()
             bindHeader()
             exo.setMediaSource(createMediaSource(req.url))
             exo.prepare()
             exo.seekTo(resumePosMs)
+            if (resumePosMs > 0L) scheduleSeekRecovery(resumePosMs)
             exo.playWhenReady = true
             pulse("${stream.quality}p")
             showOverlay(AUTO_HIDE_MS)
         }
     }
 
+    // ------------------------------------------------------------------ // NEXT EPISODE / ENDING PROMPT
+
+    private fun autoNextTimingLabel(): String =
+        if (WatchStore.autoNextTiming() == WatchStore.AUTO_NEXT_ENDING_START) "all’inizio dell’ending"
+        else "alla fine dell’ending"
+
+    private fun clearNextCountdown() {
+        handler.removeCallbacks(nextCountdownTick)
+        countdownDeadlineMs = 0L
+    }
+
+    private fun resetAutoNextCountdown() {
+        clearNextCountdown()
+        autoNextCountdownTriggered = false
+        autoPlayImmediate = false
+        if (autoPlayState == AutoPlayState.COUNTDOWN) {
+            autoPlayState = if (nextRequestPending) AutoPlayState.SEARCHING else AutoPlayState.IDLE
+        }
+    }
+
+    private fun startAutoNextCountdown() {
+        if (autoNextCountdownTriggered) return
+        autoNextCountdownTriggered = true
+        clearNextCountdown()
+        autoPlayState = AutoPlayState.COUNTDOWN
+        countdownDeadlineMs = SystemClock.uptimeMillis() + AUTO_PLAY_SECONDS * 1000L
+        updateNextCountdown()
+    }
+
+    private fun updateNextCountdown() {
+        if (!::req.isInitialized || countdownDeadlineMs <= 0L) return
+        val now = SystemClock.uptimeMillis()
+        val remaining = ceil(max(0L, countdownDeadlineMs - now) / 1000.0).toInt()
+        b.tvNextTitle.text = "Prossimo episodio"
+        b.tvNextSub.text = when {
+            remaining > 0 -> "Avvio automatico tra $remaining ${if (remaining == 1) "secondo" else "secondi"}"
+            else -> "Avvio in corso…"
+        }
+        b.tvNextHint.text =
+            if (pendingNext != null) "Premi OK per avviare subito"
+            else "Il prossimo episodio è in preparazione"
+        if (remaining <= 0) {
+            clearNextCountdown()
+            when {
+                pendingNext != null -> launchPendingNext()
+                nextRequestPending -> {
+                    autoPlayImmediate = true
+                    b.tvNextSub.text = "Avvio automatico appena pronto"
+                }
+                else -> {
+                    autoPlayState = AutoPlayState.IDLE
+                    openNextEpisode(manual = false, fromEnding = endingPromptShown)
+                }
+            }
+            return
+        }
+        handler.removeCallbacks(nextCountdownTick)
+        handler.postDelayed(nextCountdownTick, min(1000L, max(0L, countdownDeadlineMs - now)))
+    }
+
+    private fun promptForNextAtEnding(positionMs: Long) {
+        if (!::req.isInitialized || isMoviePlayback()) return
+        val ending = skipIntervals.firstOrNull { it.type == SkipIntervalType.ED } ?: return
+        val timingStart = WatchStore.autoNextTiming() == WatchStore.AUTO_NEXT_ENDING_START
+        val autoStartMs = if (timingStart) ending.startMs else ending.endMs
+        if (WatchStore.autoPlayNext()) {
+            if (positionMs < autoStartMs && autoNextCountdownTriggered) resetAutoNextCountdown()
+            if (positionMs >= autoStartMs) startAutoNextCountdown()
+        }
+        if (positionMs < ending.startMs) {
+            if (endingPromptShown) {
+                endingPromptShown = false
+                resetAutoNextCountdown()
+                hideNextOverlay()
+                if (!autoNextCountdownTriggered) autoPlayState = AutoPlayState.IDLE
+            }
+            return
+        }
+        if (!endingPromptShown) {
+            endingPromptShown = true
+            if (!completed) completeEpisode()
+            openNextEpisode(manual = false, fromEnding = true)
+        }
+        if (pendingNext != null || nextRequestPending) {
+            if (b.overlayNext.visibility != View.VISIBLE) {
+                if (pendingNext != null && countdownDeadlineMs <= 0L) {
+                    showNextReadyText(fromEnding = true)
+                } else {
+                    showNextLoadingText(manual = false, fromEnding = true)
+                }
+                showNextOverlay(ending = true)
+            }
+        }
+    }
+
+    private fun showNextLoadingText(manual: Boolean, fromEnding: Boolean) {
+        b.tvNextTitle.text = if (manual) "Episodio successivo" else "Prossimo episodio"
+        b.tvNextSub.text = "Caricamento…"
+        b.tvNextHint.text =
+            if (fromEnding && WatchStore.autoPlayNext()) "Premi OK per anticipare · Automatico ${autoNextTimingLabel()}"
+            else "Premi OK per avviare · Se non scegli, continua a guardare"
+        b.btnNextStart.isEnabled = false
+        b.btnNextStart.alpha = DISABLED_ALPHA
+    }
+
+    private fun showNextReadyText(fromEnding: Boolean) {
+        val next = pendingNext
+        b.tvNextTitle.text =
+            if (next != null && next.episodeNumber.isNotBlank()) "Prossimo episodio · Ep ${next.episodeNumber}"
+            else "Prossimo episodio"
+        b.tvNextSub.text = "Pronto da riprodurre"
+        b.tvNextHint.text =
+            if (fromEnding && WatchStore.autoPlayNext()) "Premi OK per anticipare · Partirà ${autoNextTimingLabel()}"
+            else "Premi OK per iniziare · Nessun avvio automatico"
+        b.btnNextStart.isEnabled = true
+        b.btnNextStart.alpha = 1f
+    }
+
+    private fun showNextOverlay(ending: Boolean) {
+        overlayEndingPrompt = ending
+        b.overlayNext.setBackgroundResource(if (ending) R.drawable.bg_next_ending else R.drawable.bg_next_overlay)
+        b.btnNextStart.setBackgroundResource(
+            if (ending) R.drawable.bg_next_start_ending else R.drawable.bg_next_start
+        )
+        b.btnNextStart.setTextColor(
+            if (ending) 0xFF211306.toInt() else 0xFF07130C.toInt()
+        )
+        b.overlayNext.visibility = View.VISIBLE
+    }
+
     private fun jumpToNextEpisode() {
-        if (autoPlayState != AutoPlayState.IDLE) return
+        if (!::req.isInitialized) return
+        if (nextRequestPending || pendingNext != null || autoPlayState != AutoPlayState.IDLE) {
+            requestNextImmediately()
+        } else {
+            openNextEpisode(manual = true, fromEnding = false)
+        }
+    }
+
+    private fun openNextEpisode(manual: Boolean, fromEnding: Boolean) {
+        if (!::req.isInitialized) return
+        if (nextRequestPending) {
+            showNextLoadingText(manual, fromEnding)
+            showNextOverlay(fromEnding)
+            if (manual) requestNextImmediately()
+            return
+        }
+        if (pendingNext != null) {
+            if (countdownDeadlineMs <= 0L) showNextReadyText(fromEnding)
+            showNextOverlay(fromEnding)
+            if (manual) requestNextImmediately()
+            return
+        }
+        val current = req
+        nextRequestPending = true
+        if (manual) autoPlayImmediate = true
         autoPlayState = AutoPlayState.SEARCHING
+        dpadScrubTargetMs = null
+        pendingSeekTargetMs = null
+        resetSeekRecovery()
+        hideFloatingSkip()
+        setOverlayVisible(false)
+        showNextLoadingText(manual, fromEnding)
+        showNextOverlay(fromEnding)
+        val prefetched = prefetchedNext?.takeIf { prefetchedForEpisodeId == current.episodeId }
+        nextJob?.cancel()
+        nextJob = lifecycleScope.launch {
+            var failure: Exception? = null
+            var next: PlayerRequest? = null
+            try {
+                next = if (prefetched != null) {
+                    prefetched
+                } else {
+                    val inFlightPrefetch = prefetchJob?.takeIf {
+                        it.isActive && prefetchedForEpisodeId == current.episodeId
+                    }
+                    if (inFlightPrefetch != null) {
+                        inFlightPrefetch.join()
+                        prefetchedNext?.takeIf { prefetchedForEpisodeId == current.episodeId }
+                            ?: resolveNextRequest(current)
+                    } else {
+                        resolveNextRequest(current)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e
+            }
+            nextRequestPending = false
+            if (req.episodeId != current.episodeId || req.animeId != current.animeId ||
+                isFinishing || isDestroyed
+            ) return@launch
+            if (next == null) {
+                clearNextCountdown()
+                autoNextCountdownTriggered = false
+                autoPlayImmediate = false
+                if (autoPlayState == AutoPlayState.SEARCHING || autoPlayState == AutoPlayState.COUNTDOWN) {
+                    autoPlayState = AutoPlayState.IDLE
+                }
+                pendingNext = null
+                hideNextOverlay()
+                val msg = if (failure != null) {
+                    "Avvio non riuscito: ${errorText(failure) ?: "errore di rete"}"
+                } else {
+                    "Nessun episodio successivo"
+                }
+                Toast.makeText(this@PlayerActivity, msg, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            pendingNext = next
+            if (countdownDeadlineMs > 0L) {
+                autoPlayState = AutoPlayState.COUNTDOWN
+                updateNextCountdown()
+            } else {
+                if (autoPlayState == AutoPlayState.SEARCHING) autoPlayState = AutoPlayState.IDLE
+                if (endingPromptShown || manual || b.overlayNext.visibility == View.VISIBLE) {
+                    showNextReadyText(fromEnding)
+                    showNextOverlay(fromEnding)
+                }
+            }
+            if (autoPlayImmediate) launchPendingNext()
+        }
+    }
+
+    private fun requestNextImmediately() {
+        if (!::req.isInitialized) return
         autoPlayImmediate = true
+        clearNextCountdown()
+        if (pendingNext != null) {
+            launchPendingNext()
+            return
+        }
+        if (nextRequestPending) {
+            autoPlayState = AutoPlayState.SEARCHING
+            b.tvNextTitle.text = "Prossimo episodio"
+            b.tvNextSub.text = "Caricamento… Ti avvio appena pronto"
+            b.tvNextHint.text = "Il prossimo episodio è in preparazione"
+            b.btnNextStart.isEnabled = false
+            b.btnNextStart.alpha = DISABLED_ALPHA
+            return
+        }
+        if (endingPromptShown || b.overlayNext.visibility == View.VISIBLE) {
+            openNextEpisode(manual = false, fromEnding = overlayEndingPrompt)
+        } else {
+            openNextEpisode(manual = true, fromEnding = false)
+        }
+    }
+
+    private fun launchPendingNext() {
+        val next = pendingNext ?: return
+        clearNextCountdown()
+        autoNextCountdownTriggered = false
+        autoPlayImmediate = false
+        autoPlayState = AutoPlayState.IDLE
         pendingNext = null
+        nextRequestPending = false
+        nextJob = null
+        hideNextOverlay()
+        if (!completed) completeEpisode()
+        playRequest(next)
+    }
+
+    private fun cancelAutoPlay() {
+        nextJob?.cancel()
+        nextJob = null
+        nextRequestPending = false
+        pendingNext = null
+        clearNextCountdown()
+        autoNextCountdownTriggered = false
+        autoPlayImmediate = false
+        autoPlayState = AutoPlayState.IDLE
+        hideNextOverlay()
+        finish()
+    }
+
+    private fun hideNextOverlay() {
+        b.overlayNext.visibility = View.GONE
+        b.btnNextStart.isEnabled = false
+        b.btnNextStart.alpha = DISABLED_ALPHA
+    }
+
+    private fun onEpisodeEnded() {
+        if (!::req.isInitialized) return
+        if (!completed) completeEpisode()
         dpadScrubTargetMs = null
         pendingSeekTargetMs = null
         handler.removeCallbacks(hideOverlay)
         hideFloatingSkip()
-        setOverlayVisible(false)
-        b.tvNextTitle.text = "Episodio successivo"
-        b.tvNextSub.text = "Caricamento…"
-        b.tvNextHint.text = "Indietro: annulla"
-        b.overlayNext.visibility = View.VISIBLE
+        if (WatchStore.autoPlayNext()) {
+            if (!nextRequestPending && pendingNext == null) {
+                endingPromptShown = true
+                openNextEpisode(manual = false, fromEnding = false)
+            }
+            startAutoNextCountdown()
+        } else if (!endingPromptShown || b.overlayNext.visibility != View.VISIBLE) {
+            endingPromptShown = true
+            openNextEpisode(manual = false, fromEnding = false)
+        }
+    }
+
+    private suspend fun resolveNextRequest(current: PlayerRequest): PlayerRequest? {
+        val next = EpisodeRepository.nextEpisode(current.animeId, current.episodeId, current.language)
+            ?: return null
+        val renditions = AnimeUnityApi.renditions(next.episode.id, next.track.id)
+        if (renditions.isEmpty()) return null
+        val pref = WatchStore.defaultQuality()
+        val preferred = if (pref == "auto") current.quality else null
+        val quality = QualityPolicy.pickPreferred(renditions, preferred?.toString() ?: pref)?.quality
+            ?: QualityPolicy.pickPreferred(renditions, WatchStore.defaultQuality())?.quality
+            ?: return null
+        val stream = AnimeUnityApi.resolve(next.track.id, quality)
+        return current.copy(
+            url = stream.url,
+            episodeId = next.episode.id,
+            videoId = next.track.id,
+            quality = stream.quality,
+            expiresAtSec = stream.expiresAtSec,
+            episodeNumber = next.episode.number,
+            language = next.track.language,
+            positionMs = 0L,
+        )
+    }
+
+    /** Resolves the next episode in background near the end of the current one. */
+    private fun maybePrefetchNext(durationMs: Long) {
+        val exo = player ?: return
+        if (!::req.isInitialized || completed || autoPlayState != AutoPlayState.IDLE) return
         val current = req
-        nextJob = lifecycleScope.launch {
+        if (prefetchJob?.isActive == true) return
+        val alreadyAttempted = prefetchedForEpisodeId == current.episodeId
+        if (!PlaybackPolicy.shouldPrefetchNext(exo.currentPosition, durationMs, alreadyAttempted)) return
+        prefetchedForEpisodeId = current.episodeId
+        prefetchedNext = null
+        prefetchJob = lifecycleScope.launch {
             val next = try {
                 resolveNextRequest(current)
             } catch (e: CancellationException) {
@@ -546,17 +1082,60 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Exception) {
                 null
             }
-            if (autoPlayState == AutoPlayState.IDLE) return@launch
-            if (next == null) {
-                hideNextOverlay()
-                autoPlayState = AutoPlayState.IDLE
-                Toast.makeText(this@PlayerActivity, "Nessun episodio successivo", Toast.LENGTH_SHORT).show()
-                showOverlay(AUTO_HIDE_MS)
-                return@launch
+            if (req.episodeId == current.episodeId && next != null) {
+                prefetchedNext = next
             }
-            pendingNext = next
-            launchPendingNext()
         }
+    }
+
+    private fun maybePrefetchNext() {
+        val exo = player ?: return
+        maybePrefetchNext(exo.duration)
+    }
+
+    private fun playRequest(next: PlayerRequest) {
+        val exo = player ?: return
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchedForEpisodeId = -1L
+        prefetchedNext = null
+        siblingCleanupJob?.cancel()
+        siblingCleanupJob = null
+        resumeOnStart = false
+        req = next
+        refresher = StreamRefresher(req)
+        started = false
+        completed = false
+        lastSavedAt = 0L
+        resetSeekRecovery()
+        progressSaveScheduled = false
+        rightKeyDownAt = 0L
+        pendingSeekTargetMs = null
+        pendingSeekDeadlineMs = 0L
+        lastKnownPositionMs = 0L
+        dpadScrubTargetMs = null
+        endingPromptShown = false
+        overlayEndingPrompt = false
+        autoNextCountdownTriggered = false
+        autoPlayImmediate = false
+        nextRequestPending = false
+        pendingNext = null
+        nextJob = null
+        clearNextCountdown()
+        autoPlayState = AutoPlayState.IDLE
+        hideNextOverlay()
+        resetStreamRecovery()
+        resetSkipState()
+        bindHeader()
+        clearControlFocus()
+        handler.removeCallbacks(saveProgressRunnable)
+        exo.setMediaSource(createMediaSource(req.url))
+        exo.prepare()
+        exo.seekTo(0L)
+        exo.playWhenReady = true
+        applyVolumeLevel()
+        updateVolumeControl()
+        showOverlay(AUTO_HIDE_MS)
     }
 
     // ------------------------------------------------------------------ // INPUT
@@ -570,6 +1149,8 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_NEXT,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
                 -> {
                     if (event.repeatCount == 0) requestNextImmediately()
                     true
@@ -608,13 +1189,28 @@ class PlayerActivity : ComponentActivity() {
             scheduleHideOverlay(CONTROL_HIDE_MS)
         }
 
+        // Dedicated remote keys: MEDIA_NEXT = next episode, MEDIA_SKIP_FORWARD = skip intro.
+        when (PlayerKeyPolicy.actionFor(keyCode)) {
+            PlayerKeyPolicy.Action.NEXT_EPISODE -> {
+                if (event.repeatCount == 0) jumpToNextEpisode()
+                return true
+            }
+            PlayerKeyPolicy.Action.SKIP_INTRO -> {
+                if (event.repeatCount == 0) skipIntro()
+                return true
+            }
+            else -> Unit
+        }
+
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             -> {
                 if (event.repeatCount == 0) {
-                    if (!overlayVisible && b.btnFloatingSkip.visibility == View.VISIBLE && activeSkipInterval != null) {
+                    if (b.overlayNext.visibility == View.VISIBLE) {
+                        requestNextImmediately()
+                    } else if (b.btnFloatingSkip.visibility == View.VISIBLE && activeSkipInterval != null) {
                         activateActiveSkip()
                     } else {
                         togglePlay()
@@ -624,7 +1220,9 @@ class PlayerActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             -> {
-                if (event.repeatCount == 0) togglePlay()
+                if (event.repeatCount == 0) {
+                    if (b.overlayNext.visibility == View.VISIBLE) requestNextImmediately() else togglePlay()
+                }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
@@ -633,10 +1231,6 @@ class PlayerActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                 if (event.repeatCount == 0) rightKeyDownAt = SystemClock.uptimeMillis()
-                return true
-            }
-            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                if (event.repeatCount == 0) skipIntro()
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -672,6 +1266,7 @@ class PlayerActivity : ComponentActivity() {
         }
         if (!qualityDialogOpen &&
             autoPlayState == AutoPlayState.IDLE &&
+            b.overlayNext.visibility != View.VISIBLE &&
             !(overlayVisible && (isControlFocused() || b.seekBar.isFocused)) &&
             (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
         ) {
@@ -679,7 +1274,10 @@ class PlayerActivity : ComponentActivity() {
             rightKeyDownAt = 0L
             if (downAt > 0L) {
                 val held = SystemClock.uptimeMillis() - downAt
-                if (PlaybackPolicy.isLongPress(held)) skipIntro() else seekBy(SEEK_STEP_MS)
+                when (PlayerKeyPolicy.rightKeyRelease(held)) {
+                    PlayerKeyPolicy.Action.SKIP_INTRO -> skipIntro()
+                    else -> seekBy(SEEK_STEP_MS)
+                }
             }
             return true
         }
@@ -690,11 +1288,11 @@ class PlayerActivity : ComponentActivity() {
         val exo = player ?: return
         if (exo.isPlaying) {
             exo.pause()
-            pulse("⏸  Pausa")
+            pulse("Pausa")
             showOverlay(autoHideMs = null)
         } else {
             exo.play()
-            pulse("▶  Riproduci")
+            pulse("Riproduci")
             showOverlay(autoHideMs = AUTO_HIDE_MS)
         }
     }
@@ -705,20 +1303,18 @@ class PlayerActivity : ComponentActivity() {
         val base = dpadScrubTargetMs ?: pendingSeekTargetMs ?: exo.currentPosition.coerceAtLeast(0L)
         var target = (base + deltaMs).coerceAtLeast(0L)
         if (dur > 0L) target = target.coerceAtMost(maxScrubTarget(dur))
+        resetSeekRecovery()
         performSeekTo(target, dur)
-        pulse(if (deltaMs > 0) "»  +${deltaMs / 1000}s" else "«  ${deltaMs / 1000}s")
+        val seconds = abs(deltaMs) / 1000
+        pulse(if (deltaMs >= 0) "+${seconds}s" else "-${seconds}s")
         showOverlay(autoHideMs = AUTO_HIDE_MS)
     }
 
     private fun skipIntro() {
-        val interval = activeSkipInterval
-        if (interval != null) {
-            activateActiveSkip()
-            return
-        }
         val exo = player ?: return
         val base = pendingSeekTargetMs ?: exo.currentPosition
         val target = PlaybackPolicy.skipIntroTarget(base, exo.duration)
+        resetSeekRecovery()
         performSeekTo(target, exo.duration)
         pulse("⏭  +${PlaybackPolicy.SKIP_INTRO_MS / 1000}s")
         clearControlFocus()
@@ -732,6 +1328,7 @@ class PlayerActivity : ComponentActivity() {
         val target = if (dur > 0) interval.endMs.coerceAtMost(maxScrubTarget(dur)) else interval.endMs
         dismissedSkipKeys.add(skipKey(interval))
         autoSkippedKeys.add(skipKey(interval))
+        resetSeekRecovery()
         performSeekTo(target, dur)
         hideFloatingSkip()
         pulse(interval.type.skippedPulse)
@@ -742,17 +1339,22 @@ class PlayerActivity : ComponentActivity() {
     private fun skipKey(interval: SkipInterval): String =
         "${req.episodeId}:${interval.type.apiValue}:${interval.startMs}"
 
+    private fun isMoviePlayback(): Boolean =
+        req.record()?.type?.equals("movie", ignoreCase = true) == true
+
+    private fun episodeNumberValue(raw: String): Double {
+        val cleaned = raw.replace(Regex("[^0-9.]"), "")
+        return cleaned.toDoubleOrNull() ?: 0.0
+    }
+
     private fun maybeFetchSkipTimes(durationMs: Long) {
         val episodeId = req.episodeId
         if (skipFetchedForEpisodeId == episodeId) return
-        if (WatchStore.skipMode() == SkipMode.OFF) {
-            skipFetchedForEpisodeId = episodeId
-            return
-        }
-        val malId = req.malId
-        val epNum = AniSkipParser.parseEpisodeNumber(req.episodeNumber) ?: return
-        if (malId <= 0L) return
         skipFetchedForEpisodeId = episodeId
+        if (isMoviePlayback()) return
+        val malId = req.malId
+        if (malId <= 0L) return
+        val epNum = AniSkipParser.parseEpisodeNumber(req.episodeNumber) ?: return
         skipJob?.cancel()
         val currentEpId = episodeId
         val lengthSec = if (durationMs > 0L) durationMs / 1000.0 else 0.0
@@ -760,7 +1362,9 @@ class PlayerActivity : ComponentActivity() {
             val found = AniSkipApi.fetchSkipTimes(malId, epNum, lengthSec)
             if (req.episodeId == currentEpId) {
                 skipIntervals = found
-                updateSkipUi(player?.currentPosition ?: 0L)
+                val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                updateSkipUi(pos)
+                promptForNextAtEnding(pos)
             }
         }
     }
@@ -774,7 +1378,6 @@ class PlayerActivity : ComponentActivity() {
         autoSkippedKeys.clear()
         dismissedSkipKeys.clear()
         hideFloatingSkip()
-        b.btnSkipIntro.text = "Salta sigla +85s"
     }
 
     private fun hideFloatingSkip() {
@@ -790,10 +1393,9 @@ class PlayerActivity : ComponentActivity() {
 
     private fun updateSkipUi(positionMs: Long) {
         val mode = WatchStore.skipMode()
-        if (mode == SkipMode.OFF || autoPlayState != AutoPlayState.IDLE || skipIntervals.isEmpty()) {
+        if (mode == SkipMode.OFF || skipIntervals.isEmpty()) {
             activeSkipInterval = null
             hideFloatingSkip()
-            b.btnSkipIntro.text = "Salta sigla +85s"
             return
         }
         val active = AniSkipParser.findActiveInterval(
@@ -805,18 +1407,19 @@ class PlayerActivity : ComponentActivity() {
         activeSkipInterval = active
         if (active == null) {
             hideFloatingSkip()
-            b.btnSkipIntro.text = "Salta sigla +85s"
             return
         }
-        b.btnSkipIntro.text = "${active.type.buttonLabel} ⏭"
         val key = skipKey(active)
         if (mode == SkipMode.AUTO) {
             hideFloatingSkip()
+            // At the ending start the desktop keeps the ending visible for the next prompt.
+            if (endingPromptShown && active.type == SkipIntervalType.ED) return
             if (autoSkippedKeys.add(key)) {
                 val exo = player ?: return
                 val dur = exo.duration
-                val target = if (dur > 0) active.endMs.coerceAtMost(dur) else active.endMs
-                exo.seekTo(target)
+                val target = if (dur > 0) active.endMs.coerceAtMost(maxScrubTarget(dur)) else active.endMs
+                resetSeekRecovery()
+                performSeekTo(target, dur)
                 pulse(active.type.skippedPulse)
             }
             return
@@ -907,6 +1510,7 @@ class PlayerActivity : ComponentActivity() {
             b.seekBar.progress = ((clamped * 1000L) / durMs).toInt().coerceIn(0, 1000)
         }
         exo.seekTo(clamped)
+        scheduleSeekRecovery(clamped)
     }
 
     private fun scrubWithDpad(direction: Int, repeatCount: Int) {
@@ -933,6 +1537,7 @@ class PlayerActivity : ComponentActivity() {
         val target = dpadScrubTargetMs ?: return
         dpadScrubTargetMs = null
         val exo = player ?: return
+        resetSeekRecovery()
         performSeekTo(target, exo.duration)
         if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
     }
@@ -948,135 +1553,399 @@ class PlayerActivity : ComponentActivity() {
         b.playerRoot.requestFocus()
     }
 
-    // ------------------------------------------------------------------ // AUTOPLAY NEXT
+    // ------------------------------------------------------------------ // COMPLETION
 
-    private fun onEpisodeEnded() {
-        if (autoPlayState != AutoPlayState.IDLE || !::req.isInitialized) return
+    private fun completeEpisode() {
+        if (!::req.isInitialized || completed) return
         completed = true
-        WatchStore.markCompleted(req.episodeId)
+        handler.removeCallbacks(saveProgressRunnable)
+        progressSaveScheduled = false
+        val completedReq = req
+        try {
+            WatchStore.markCompleted(completedReq.episodeId)
+            val record = completedReq.record()
+            val epNum = episodeNumberValue(completedReq.episodeNumber)
+            val statuses = record?.statuses?.map { it.lowercase() } ?: emptyList()
+            if (record != null && "completed" in statuses && "ongoing" !in statuses &&
+                record.episodeCount > 0 && epNum >= record.episodeCount
+            ) {
+                WatchStore.setAnimeStatus(record, ListStatus.COMPLETED)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Impossibile aggiornare la cronologia: ${errorText(e) ?: "errore"}",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
         SyncManager.requestSync()
-        autoPlayState = AutoPlayState.SEARCHING
-        autoPlayImmediate = false
-        pendingNext = null
-        dpadScrubTargetMs = null
-        pendingSeekTargetMs = null
-        handler.removeCallbacks(autoPlayTick)
-        handler.removeCallbacks(hideOverlay)
-        hideFloatingSkip()
-        setOverlayVisible(false)
-        b.tvNextTitle.text = "Fine episodio"
-        b.tvNextSub.text = "Cerco il prossimo episodio…"
-        b.tvNextHint.text = "OK: avvia subito · Indietro: annulla"
-        b.overlayNext.visibility = View.VISIBLE
-        b.overlayNext.alpha = 1f
-        val current = req
-        nextJob = lifecycleScope.launch {
-            val next = try {
-                resolveNextRequest(current)
+    }
+
+    /** Mirrors desktop player.js clearSiblingSeasonProgress: only the season being watched stays. */
+    private fun clearSiblingSeasonProgress(playerRequest: PlayerRequest) {
+        val record = playerRequest.record() ?: return
+        val anilistId = record.anilistId ?: 0L
+        val animeId = playerRequest.animeId
+        if (anilistId <= 0L || animeId <= 0L) return
+        val entries = WatchStore.continueEntries()
+        if (entries.none { it.animeId != animeId }) return
+        val requestEpisodeId = playerRequest.episodeId
+        siblingCleanupJob?.cancel()
+        siblingCleanupJob = lifecycleScope.launch {
+            try {
+                val seasons = AniListApi.animeSeasons(anilistId)
+                if (req.episodeId != requestEpisodeId || seasons.isEmpty()) return@launch
+                val anilistIds = seasons.map { it.id }.filter { it > 0L }.toSet()
+                val malIds = seasons.mapNotNull { it.malId }.filter { it > 0L }.toSet()
+                val relatedAnimeIds = HashSet<Long>()
+                for (saved in WatchStore.savedAnimeEntries()) {
+                    val savedRecord = saved.toRecord() ?: continue
+                    val savedAnilist = savedRecord.anilistId ?: 0L
+                    val savedMal = savedRecord.malId ?: 0L
+                    if (savedAnilist in anilistIds || savedMal in malIds) {
+                        if (saved.animeId > 0L && saved.animeId != animeId) relatedAnimeIds.add(saved.animeId)
+                    }
+                }
+                val currentEntries = WatchStore.continueEntries()
+                for (entry in currentEntries) {
+                    if (entry.animeId != animeId && entry.malId in malIds) relatedAnimeIds.add(entry.animeId)
+                }
+                val toRemove = currentEntries
+                    .filter { it.animeId != animeId && it.animeId in relatedAnimeIds }
+                    .map { it.animeId }
+                    .toSet()
+                var removed = 0
+                for (siblingAnimeId in toRemove) {
+                    removed += WatchStore.removeContinueByAnime(siblingAnimeId)
+                }
+                if (removed > 0) SyncManager.requestSync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                null
+                if (::req.isInitialized && req.episodeId == requestEpisodeId) {
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "Impossibile aggiornare le altre stagioni: ${errorText(e) ?: "errore di rete"}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
-            if (autoPlayState == AutoPlayState.IDLE) return@launch
-            if (next == null) {
-                cancelAutoPlay()
-                return@launch
-            }
-            pendingNext = next
-            if (autoPlayImmediate) launchPendingNext() else startCountdown()
         }
     }
 
-    private suspend fun resolveNextRequest(current: PlayerRequest): PlayerRequest? {
-        val next = EpisodeRepository.nextEpisode(current.animeId, current.episodeId, current.language)
-            ?: return null
-        val renditions = AnimeUnityApi.renditions(next.episode.id, next.track.id)
-        if (renditions.isEmpty()) return null
-        val quality = renditions.firstOrNull { it.quality == current.quality }?.quality
-            ?: QualityPolicy.pickPreferred(renditions, WatchStore.defaultQuality())?.quality
-            ?: return null
-        val stream = AnimeUnityApi.resolve(next.track.id, quality)
-        return current.copy(
+    // ------------------------------------------------------------------ // SEEK WATCHDOG
+
+    private fun cancelSeekRecovery() {
+        handler.removeCallbacks(seekRecoveryTick)
+        seekRecoveryTargetMs = null
+    }
+
+    private fun resetSeekRecovery() {
+        cancelSeekRecovery()
+        seekRecoveryAttempts = 0
+    }
+
+    private fun scheduleSeekRecovery(targetMs: Long?) {
+        if (!::req.isInitialized || isScrubbingTouch) return
+        val exo = player ?: return
+        seekRecoveryTargetMs = targetMs ?: exo.currentPosition.coerceAtLeast(0L)
+        handler.removeCallbacks(seekRecoveryTick)
+        handler.postDelayed(seekRecoveryTick, SEEK_RECOVERY_MS)
+    }
+
+    private fun seekRecoveryTick() {
+        val exo = player ?: return
+        if (!::req.isInitialized || recoveryInProgress) return
+        val stalled = pendingSeekTargetMs != null ||
+            dpadScrubTargetMs != null ||
+            (exo.playWhenReady && exo.playbackState != Player.STATE_READY)
+        if (!stalled) {
+            seekRecoveryTargetMs = null
+            return
+        }
+        if (seekRecoveryAttempts > 0) {
+            Toast.makeText(
+                this,
+                "La ricerca è ancora bloccata. Prova a selezionare di nuovo il punto.",
+                Toast.LENGTH_LONG,
+            ).show()
+            seekRecoveryTargetMs = null
+            return
+        }
+        seekRecoveryAttempts++
+        val failedReq = req
+        val positionMs = pendingSeekTargetMs ?: seekRecoveryTargetMs ?: exo.currentPosition.coerceAtLeast(0L)
+        val resumePlayback = exo.playWhenReady
+        recoveryInProgress = true
+        Toast.makeText(this, "Ricerca bloccata: aggiorno il flusso…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                refreshStreamAtPosition(failedReq, positionMs, resumePlayback)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isSameEpisode(failedReq)) {
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "Ripresa della ricerca non riuscita: ${errorText(e) ?: "errore di rete"}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } finally {
+                recoveryInProgress = false
+            }
+        }
+    }
+
+    private suspend fun refreshStreamAtPosition(
+        failedReq: PlayerRequest,
+        positionMs: Long,
+        resumePlayback: Boolean,
+    ) {
+        val stream = withContext(Dispatchers.IO) {
+            AnimeUnityApi.resolve(failedReq.videoId, failedReq.quality)
+        }
+        if (!isSameEpisode(failedReq)) return
+        req = req.copy(
             url = stream.url,
-            episodeId = next.episode.id,
-            videoId = next.track.id,
             quality = stream.quality,
             expiresAtSec = stream.expiresAtSec,
-            episodeNumber = next.episode.number,
-            language = next.track.language,
-            positionMs = 0L,
+            positionMs = positionMs.coerceAtLeast(0L),
         )
-    }
-
-    private fun startCountdown() {
-        autoPlayState = AutoPlayState.COUNTDOWN
-        autoPlaySecondsLeft = AUTO_PLAY_SECONDS
-        updateNextOverlay()
-        handler.removeCallbacks(autoPlayTick)
-        handler.postDelayed(autoPlayTick, 1_000)
-    }
-
-    private fun updateNextOverlay() {
-        val next = pendingNext
-        b.tvNextTitle.text =
-            if (next != null && next.episodeNumber.isNotBlank()) "Prossimo episodio · Ep ${next.episodeNumber}"
-            else "Prossimo episodio"
-        b.tvNextSub.text = "Inizio tra ${autoPlaySecondsLeft}s"
-        b.tvNextHint.text = "OK: avvia ora · Indietro: annulla"
-    }
-
-    private fun requestNextImmediately() {
-        autoPlayImmediate = true
-        if (pendingNext != null) {
-            launchPendingNext()
-        } else {
-            b.tvNextSub.text = "Avvio immediato appena pronto…"
-        }
-    }
-
-    private fun launchPendingNext() {
-        val next = pendingNext ?: return
-        handler.removeCallbacks(autoPlayTick)
-        autoPlayState = AutoPlayState.IDLE
-        pendingNext = null
-        hideNextOverlay()
-        playRequest(next)
-    }
-
-    private fun cancelAutoPlay() {
-        nextJob?.cancel()
-        nextJob = null
-        handler.removeCallbacks(autoPlayTick)
-        autoPlayState = AutoPlayState.IDLE
-        pendingNext = null
-        hideNextOverlay()
-        finish()
-    }
-
-    private fun hideNextOverlay() {
-        handler.removeCallbacks(autoPlayTick)
-        b.overlayNext.visibility = View.GONE
-    }
-
-    private fun playRequest(next: PlayerRequest) {
-        val exo = player ?: return
-        req = next
         refresher = StreamRefresher(req)
-        started = false
-        completed = false
-        retried = false
-        lastSavedAt = 0L
-        pendingSeekTargetMs = null
-        pendingSeekDeadlineMs = 0L
-        lastKnownPositionMs = 0L
-        resetSkipState()
         bindHeader()
-        clearControlFocus()
-        exo.setMediaSource(createMediaSource(req.url))
+        reloadStream(stream.url, positionMs, resumePlayback)
+    }
+
+    // ------------------------------------------------------------------ // STREAM RECOVERY
+
+    private fun cancelStreamRecoveryReset() {
+        handler.removeCallbacks(streamRecoveryResetTick)
+    }
+
+    private fun resetStreamRecovery() {
+        cancelStreamRecoveryReset()
+        sameQualityRetryAttempted = false
+        streamErrorShown = false
+        recoveryInProgress = false
+        fallbackQualities = null
+    }
+
+    private fun scheduleStreamRecoveryReset() {
+        cancelStreamRecoveryReset()
+        streamRecoveryResetAtPos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        handler.postDelayed(streamRecoveryResetTick, STREAM_STABLE_RESET_MS)
+    }
+
+    private fun showPlaybackError(message: String) {
+        if (streamErrorShown) return
+        streamErrorShown = true
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun isSameEpisode(failedReq: PlayerRequest): Boolean =
+        ::req.isInitialized && !isFinishing && !isDestroyed &&
+            req.episodeId == failedReq.episodeId &&
+            req.animeId == failedReq.animeId &&
+            req.videoId == failedReq.videoId
+
+    private fun html5ErrorCode(error: PlaybackException): Int = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        -> 2
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        -> 4
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        -> 3
+        else -> if (error.errorCodeName.contains("TIMEOUT")) 2 else 0
+    }
+
+    private fun playbackErrorMessage(code: Int, detail: String? = null): String {
+        val message = when (code) {
+            4 -> "La sorgente non è compatibile o il video non è valido. Prova un’altra traccia o qualità."
+            3 -> "Lo stream è danneggiato o non può essere decodificato. Prova un’altra qualità."
+            2 -> "Errore di rete durante il caricamento dello stream. Verifica la connessione e riprova."
+            1 -> "Caricamento dello stream interrotto."
+            else -> "Riproduzione non riuscita" + (if (code != 0) " ($code)" else "") + "."
+        }
+        return if (!detail.isNullOrBlank()) "$message Dettaglio: $detail" else message
+    }
+
+    private fun reloadStream(url: String, positionMs: Long, resumePlayback: Boolean) {
+        val exo = player ?: return
+        cancelStreamRecoveryReset()
+        cancelSeekRecovery()
+        dpadScrubTargetMs = null
+        pendingSeekTargetMs = positionMs.takeIf { it > 0L }
+        pendingSeekDeadlineMs = SystemClock.uptimeMillis() + PENDING_SEEK_HOLD_MS
+        lastKnownPositionMs = positionMs.coerceAtLeast(0L)
+        started = false
+        exo.setMediaSource(createMediaSource(url))
         exo.prepare()
-        exo.playWhenReady = true
-        showOverlay(AUTO_HIDE_MS)
+        if (positionMs > 0L) {
+            exo.seekTo(positionMs)
+            b.tvElapsed.text = Format.duration(positionMs)
+            scheduleSeekRecovery(positionMs)
+        }
+        exo.playWhenReady = resumePlayback
+        if (resumePlayback) exo.play()
+    }
+
+    private fun handlePlayerError(error: PlaybackException) {
+        if (!::req.isInitialized || recoveryInProgress || streamErrorShown) return
+        cancelStreamRecoveryReset()
+        val failedReq = req
+        val code = html5ErrorCode(error)
+        val detail = errorText(error)
+        val pos = pendingSeekTargetMs
+            ?: dpadScrubTargetMs
+            ?: player?.currentPosition?.takeIf { it > 0L }
+            ?: lastKnownPositionMs
+        if (!sameQualityRetryAttempted) {
+            sameQualityRetryAttempted = true
+            recoveryInProgress = true
+            Toast.makeText(this, "Errore dello stream: rinnovo il collegamento…", Toast.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                try {
+                    val stream = withContext(Dispatchers.IO) {
+                        AnimeUnityApi.resolve(failedReq.videoId, failedReq.quality)
+                    }
+                    if (!isSameEpisode(failedReq)) return@launch
+                    req = req.copy(
+                        url = stream.url,
+                        quality = stream.quality,
+                        expiresAtSec = stream.expiresAtSec,
+                    )
+                    refresher = StreamRefresher(req)
+                    bindHeader()
+                    reloadStream(stream.url, pos, resumePlayback = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isSameEpisode(failedReq)) return@launch
+                    if (code == 4) {
+                        val result = tryLowerQualityRecovery(failedReq, pos, errorText(e))
+                        if (!result.first) {
+                            showPlaybackError(playbackErrorMessage(4, result.second ?: errorText(e)))
+                        }
+                    } else {
+                        showPlaybackError(
+                            "Rinnovo del collegamento non riuscito: ${errorText(e) ?: "errore di rete"}"
+                        )
+                    }
+                } finally {
+                    recoveryInProgress = false
+                }
+            }
+            return
+        }
+
+        if (code == 4) {
+            recoveryInProgress = true
+            lifecycleScope.launch {
+                try {
+                    val result = tryLowerQualityRecovery(failedReq, pos, null)
+                    if (!result.first) showPlaybackError(playbackErrorMessage(4, result.second))
+                } finally {
+                    recoveryInProgress = false
+                }
+            }
+            return
+        }
+        showPlaybackError(playbackErrorMessage(code, detail))
+    }
+
+    private suspend fun tryLowerQualityRecovery(
+        failedReq: PlayerRequest,
+        fallbackPos: Long,
+        initialDetail: String?,
+    ): Pair<Boolean, String?> {
+        var lastError: String? = initialDetail
+        var queue = fallbackQualities
+        if (queue == null) {
+            queue = ArrayDeque()
+            try {
+                val renditions = withContext(Dispatchers.IO) {
+                    AnimeUnityApi.renditions(failedReq.episodeId, failedReq.videoId)
+                }
+                if (!isSameEpisode(failedReq)) return true to null
+                val currentQuality = failedReq.quality
+                for (rendition in renditions.filter { it.quality < currentQuality }.sortedByDescending { it.quality }) {
+                    queue.add(rendition.quality)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = errorText(e)
+            }
+            fallbackQualities = queue
+        }
+        while (queue.isNotEmpty()) {
+            val renditionQuality = queue.removeFirst()
+            try {
+                val stream = withContext(Dispatchers.IO) {
+                    AnimeUnityApi.resolve(failedReq.videoId, renditionQuality)
+                }
+                if (!isSameEpisode(failedReq)) return true to null
+                val pos = pendingSeekTargetMs
+                    ?: fallbackPos.takeIf { it > 0L }
+                    ?: (player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                Toast.makeText(this, "Provo a riprodurre a ${renditionQuality}p…", Toast.LENGTH_SHORT).show()
+                req = req.copy(
+                    url = stream.url,
+                    quality = stream.quality,
+                    expiresAtSec = stream.expiresAtSec,
+                )
+                refresher = StreamRefresher(req)
+                bindHeader()
+                reloadStream(stream.url, pos, resumePlayback = true)
+                return true to null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = errorText(e)
+            }
+        }
+        return false to lastError
+    }
+
+    // ------------------------------------------------------------------ // TIME / PROGRESS
+
+    private fun onTimeProgress() {
+        val exo = player ?: return
+        if (!::req.isInitialized) return
+        val pos = exo.currentPosition.coerceAtLeast(0L)
+        val dur = exo.duration
+        if (!completed && isMoviePlayback() && dur > 0L && (dur - pos) <= MOVIE_COMPLETION_LEAD_MS) {
+            completeEpisode()
+        }
+        promptForNextAtEnding(pos)
+        updateSkipUi(pos)
+        maybePrefetchNext(dur)
+        maybeScheduleProgressSave(pos)
+    }
+
+    private fun maybeScheduleProgressSave(positionMs: Long) {
+        if (completed || positionMs <= 0L || progressSaveScheduled) return
+        val now = System.currentTimeMillis()
+        if (lastSavedAt == 0L || now - lastSavedAt >= PROGRESS_SAVE_MS) {
+            progressSaveScheduled = true
+            handler.removeCallbacks(saveProgressRunnable)
+            handler.postDelayed(saveProgressRunnable, PROGRESS_SAVE_DELAY_MS)
+        }
     }
 
     // ------------------------------------------------------------------ // OVERLAY
@@ -1133,11 +2002,12 @@ class PlayerActivity : ComponentActivity() {
         val dur = exo.duration
         val pending = pendingSeekTargetMs
         val effectivePos = if (pending != null) {
-            val settled = kotlin.math.abs(rawPos - pending) <= 2_500L
+            val settled = abs(rawPos - pending) <= 2_500L
             val expired = SystemClock.uptimeMillis() >= pendingSeekDeadlineMs &&
                 exo.playbackState == Player.STATE_READY
             if (settled || expired) {
                 pendingSeekTargetMs = null
+                if (exo.playbackState == Player.STATE_READY) cancelSeekRecovery()
                 rawPos
             } else {
                 pending
@@ -1155,7 +2025,6 @@ class PlayerActivity : ComponentActivity() {
         if (dur > 0) {
             b.seekBar.secondaryProgress = ((exo.bufferedPosition.coerceAtLeast(0) * 1000L) / dur).toInt().coerceIn(0, 1000)
         }
-        updateSkipUi(effectivePos)
     }
 
     // ------------------------------------------------------------------ // RESUME STATE
@@ -1163,41 +2032,58 @@ class PlayerActivity : ComponentActivity() {
     private fun saveProgress(force: Boolean) {
         val exo = player ?: return
         if (completed) return
-        val now = System.currentTimeMillis()
-        if (!force && now - lastSavedAt < 5_000) return
-        lastSavedAt = now
         val pos = exo.currentPosition
-        if (pos <= 3_000) return
-        val dur = exo.duration
-        if (dur > 0 && pos >= dur - 5_000) {
-            completed = true
-            WatchStore.markCompleted(req.episodeId)
-            return
+        if (!force && !(pos > 0L)) return
+        if (force && pos <= 0L) return
+        if (force) {
+            handler.removeCallbacks(saveProgressRunnable)
+            progressSaveScheduled = false
         }
-        WatchStore.saveProgress(
-            ContinueEntry(
-                animeId = req.animeId,
-                slug = req.slug,
-                title = req.animeTitle,
-                posterUrl = req.posterUrl,
-                episodeId = req.episodeId,
-                videoId = req.videoId,
-                episodeNumber = req.episodeNumber,
-                language = req.language,
-                quality = req.quality,
-                positionMs = pos,
-                durationMs = if (dur > 0) dur else 0L,
-                updatedAt = now,
-                malId = req.malId,
+        val now = System.currentTimeMillis()
+        lastSavedAt = now
+        val dur = exo.duration
+        try {
+            WatchStore.saveProgress(
+                ContinueEntry(
+                    animeId = req.animeId,
+                    slug = req.slug,
+                    title = req.animeTitle,
+                    posterUrl = req.posterUrl,
+                    episodeId = req.episodeId,
+                    videoId = req.videoId,
+                    episodeNumber = req.episodeNumber,
+                    language = req.language,
+                    quality = req.quality,
+                    positionMs = pos,
+                    durationMs = if (dur > 0) dur else 0L,
+                    updatedAt = now,
+                    malId = req.malId,
+                )
             )
-        )
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Progresso non salvato: ${errorText(e) ?: "errore di rete"}",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private companion object {
         const val SEEK_STEP_MS = 10_000L
         const val PENDING_SEEK_HOLD_MS = 3_500L
+        const val SEEK_SETTLE_TOLERANCE_MS = 2_500L
+        const val SEEK_RECOVERY_MS = 8_000L
         const val AUTO_PLAY_SECONDS = 5
         const val AUTO_HIDE_MS = 1_800L
         const val CONTROL_HIDE_MS = 2_800L
+        const val PROGRESS_SAVE_MS = 15_000L
+        const val PROGRESS_SAVE_DELAY_MS = 1_200L
+        const val MOVIE_COMPLETION_LEAD_MS = 15_000L
+        const val STREAM_STABLE_RESET_MS = 30_000L
+        const val STREAM_STABLE_STEP_MS = 5_000L
+        const val MAX_VOLUME = 1.5f
+        const val VOLUME_STEP = 0.05f
+        const val DISABLED_ALPHA = 0.45f
     }
 }

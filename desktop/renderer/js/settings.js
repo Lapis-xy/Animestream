@@ -44,7 +44,7 @@
             '<button id="btnAvatarFrame" class="profile-avatar focusable" type="button" aria-label="Immagine profilo">' +
               '<span class="profile-avatar-inner">' +
                 '<img id="profileAvatarImg" class="hidden" alt="" draggable="false" />' +
-                '<span id="profileAvatarInitial">+</span>' +
+                '<span id="profileAvatarInitial" class="profile-avatar-placeholder"><svg class="ui-icon" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5" /><path d="M5.5 20a6.5 6.5 0 0 1 13 0" /></svg></span>' +
               '</span>' +
             '</button>' +
             '<div class="profile-meta">' +
@@ -114,8 +114,7 @@
         '</div>' +
 
         '<div class="settings-card">' +
-          '<div class="settings-card-title">Dati locali e informazioni</div>' +
-          '<div id="infoText"></div>' +
+          '<div class="settings-card-title">Dati locali</div>' +
           '<button id="btnClear" class="btn btn-ghost focusable" type="button">Cancella «Continua a guardare» e cronologia</button>' +
         '</div>' +
       '</div>';
@@ -175,7 +174,6 @@
     $('#btnClear').addEventListener('click', clearLocal);
 
     built = true;
-    updateInfo(AS.state.info);
     const acc = AS.state.account;
     if (acc) updateAccount(acc);
     refreshChips();
@@ -287,20 +285,6 @@
     }
   }
 
-  // ------------------------------------------------------------------ info
-  function updateInfo(info) {
-    if (!built) return;
-    const el = $('#infoText');
-    if (!el) return;
-    const inf = info || AS.state.info || {};
-    const version = inf.version || '';
-    const baseUrl = inf.baseUrl || '';
-    el.textContent =
-      'AnimeStream · Versione ' + version + '  ·  Sorgente: AnimeUnity (' + baseUrl + ')\n' +
-      'Streaming puro senza download: buffer adattivo ExoPlayer in RAM (24 MB / 64 MB) liberato all\'uscita.\n' +
-      'Liste «Da vedere», «In visione», «Completati», cronologia e nickname si sincronizzano sul tuo Google Drive.';
-  }
-
   // ------------------------------------------------------------------ account
   function updateAccount(account) {
     if (!built) return;
@@ -325,11 +309,10 @@
     const pill = $('#drivePill');
     const status = $('#accountStatus');
     const drive = !!acc.drive;
-    const initial = acc.initial || '+';
 
     if (acc.loggedIn) {
       const label = acc.label || '';
-      if (initialEl) initialEl.textContent = initial;
+      if (initialEl) initialEl.classList.remove('hidden');
       if (nameEl) nameEl.textContent = label;
       if (pill) {
         pill.className = 'sync-pill on';
@@ -353,10 +336,7 @@
       const tokenBtn = $('#btnTokenAction');
       if (tokenBtn) tokenBtn.textContent = 'Esporta token';
     } else {
-      if (initialEl) {
-        initialEl.textContent = '+';
-        initialEl.classList.remove('hidden');
-      }
+      if (initialEl) initialEl.classList.remove('hidden');
       if (img) {
         img.classList.add('hidden');
         img.removeAttribute('src');
@@ -372,7 +352,7 @@
             ? 'Collega il tuo Google Drive per avere un profilo con nickname e sincronizzare progressi e liste su tutti i dispositivi.'
             : 'Accedi con codice dispositivo o importa un token esportato da un altro dispositivo.';
         } else {
-          status.textContent = 'Sincronizzazione cloud non configurata in questa build.';
+          status.textContent = '';
         }
       }
       toggle('#btnEditNickname', false);
@@ -693,7 +673,7 @@
     } else if (outcome && outcome.type === 'notLoggedIn') {
       message = 'Accedi prima per sincronizzare';
     } else {
-      message = 'Sincronizzazione cloud non configurata in questa build';
+      message = 'Sincronizzazione cloud non disponibile';
     }
     AS.toast(message, 3200);
     await refreshAccountFromIpc();
@@ -733,13 +713,11 @@
   AS.settings = {
     init() {
       if (!built) build();
-      updateInfo(AS.state.info);
       if (AS.state.account) updateAccount(AS.state.account);
       refreshWatchState();
     },
     onShown() {
       if (!built) build();
-      updateInfo(AS.state.info);
       refreshChips();
       refreshVolumeBoost();
       refreshNextEpisodeChips();
@@ -748,7 +726,6 @@
     },
     onHidden() {},
     updateAccount,
-    updateInfo,
     refreshWatchState,
     focusInitial,
   };

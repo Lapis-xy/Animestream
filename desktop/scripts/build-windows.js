@@ -49,6 +49,24 @@ function main() {
     });
     if (result.error) throw result.error;
     exitCode = result.status === null ? 1 : result.status;
+    if (exitCode === 0) {
+      const packagedSecretFile = path.join(
+        projectDir,
+        'dist',
+        'win-unpacked',
+        'resources',
+        'google-drive-client-secret.txt'
+      );
+      const packagedSecret = fs.existsSync(packagedSecretFile)
+        ? fs.readFileSync(packagedSecretFile, 'utf8').trim()
+        : '';
+      if (packagedSecret !== secret) {
+        throw new Error(
+          'Verifica build fallita: google-drive-client-secret.txt mancante in dist/win-unpacked/resources.'
+        );
+      }
+      console.log('Google Drive client secret incluso nella build.');
+    }
   } finally {
     fs.unlinkSync(secretFile);
   }

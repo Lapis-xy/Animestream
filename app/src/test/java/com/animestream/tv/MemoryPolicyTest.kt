@@ -5,6 +5,7 @@ import com.animestream.tv.util.ImageCachePolicy
 import com.animestream.tv.util.PlaybackPolicy
 import com.animestream.tv.util.PlayerBufferPolicy
 import com.animestream.tv.util.StreamFormat
+import com.animestream.tv.util.StreamMirrorPolicy
 import com.animestream.tv.util.StreamUriPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,5 +100,73 @@ class StreamFormatTest {
         assertFalse(PlaybackPolicy.isLongPress(599L))
         assertTrue(PlaybackPolicy.isLongPress(600L))
         assertTrue(PlaybackPolicy.isLongPress(1_200L, thresholdMs = 1_000L))
+    }
+}
+
+class PrefetchPolicyTest {
+
+    @Test
+    fun prefetchStartsInTheLastThirtySecondsOrFinalTenPercent() {
+        val duration = 1_440_000L
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(0L, duration, alreadyPrefetched = false))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(duration / 2, duration, alreadyPrefetched = false))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(1_295_000L, duration, alreadyPrefetched = false))
+        assertTrue(PlaybackPolicy.shouldPrefetchNext(1_296_000L, duration, alreadyPrefetched = false))
+        assertTrue(PlaybackPolicy.shouldPrefetchNext(duration - 30_000L, duration, alreadyPrefetched = false))
+        assertTrue(PlaybackPolicy.shouldPrefetchNext(duration - 1_000L, duration, alreadyPrefetched = false))
+    }
+
+    @Test
+    fun prefetchNeverRunsTwiceOrForUnknownAndEndedStreams() {
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(1_430_000L, 1_440_000L, alreadyPrefetched = true))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(1_430_000L, 0L, alreadyPrefetched = false))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(-1L, 1_440_000L, alreadyPrefetched = false))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(1_440_000L, 1_440_000L, alreadyPrefetched = false))
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(1_500_000L, 1_440_000L, alreadyPrefetched = false))
+    }
+
+    @Test
+    fun shortEpisodesPrefetchOnlyNearTheirEnd() {
+        assertFalse(PlaybackPolicy.shouldPrefetchNext(10_000L, 60_000L, alreadyPrefetched = false))
+        assertTrue(PlaybackPolicy.shouldPrefetchNext(35_000L, 60_000L, alreadyPrefetched = false))
+        assertTrue(PlaybackPolicy.shouldPrefetchNext(55_000L, 60_000L, alreadyPrefetched = false))
+    }
+}
+
+class StreamMirrorPolicyTest {
+
+    private val url =
+        "https://au-d1-04.vix-content.net/download/2/3/1080p.mp4?token=abc&expires=100&filename=Ep%2001.mp4"
+
+    @Test
+    fun mirrorUrlsKeepSignedPathAndQueryAndRotatePastTheCurrentHost() {
+        val mirrors = StreamMirrorPolicy.mirrorUrls(url)
+        assertEquals(4, mirrors.size)
+        assertFalse(mirrors.any { it.contains("au-d1-04") })
+        assertTrue(mirrors.first().startsWith("https://au-d1-05.vix-content.net/"))
+        assertTrue(mirrors.all { it.endsWith("/download/2/3/1080p.mp4?token=abc&expires=100&filename=Ep%2001.mp4") })
+        assertEquals(5, (mirrors + url).map { java.net.URI(it).host }.toSet().size)
+    }
+
+    @Test
+    fun nonMirrorOrMalformedUrlsAreLeftAlone() {
+        assertTrue(StreamMirrorPolicy.mirrorUrls("https://cdn.example/video.mp4?token=1").isEmpty())
+        assertTrue(StreamMirrorPolicy.isMirrorHost("au-d1-03.vix-content.net"))
+        assertFalse(StreamMirrorPolicy.isMirrorHost("evil.example"))
+        assertEquals(
+            "https://cdn.example/v.mp4?x=1",
+            StreamMirrorPolicy.rotateTo("https://cdn.example/v.mp4?x=1", "au-d1-01.vix-content.net"),
+        )
+    }
+
+    @Test
+    fun rotateToMovesASignedUrlToAnotherMirror() {
+        val rotated = StreamMirrorPolicy.rotateTo(url, "au-d1-02.vix-content.net")
+        assertEquals(
+            "https://au-d1-02.vix-content.net/download/2/3/1080p.mp4?token=abc&expires=100&filename=Ep%2001.mp4",
+            rotated,
+        )
+        // A non-mirror target is ignored.
+        assertEquals(url, StreamMirrorPolicy.rotateTo(url, "evil.example"))
     }
 }

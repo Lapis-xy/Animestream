@@ -20,12 +20,15 @@ import java.io.IOException
  */
 class HttpCloudSyncBackend(
     baseUrl: String,
-    private val client: OkHttpClient = HttpClient.base,
+    private val client: OkHttpClient? = null,
 ) : CloudSyncBackend {
 
     private val root = baseUrl.trim().trimEnd('/')
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val gzipType = "application/gzip".toMediaType()
+
+    /** Resolved on the first IO call, so constructing the backend on the main thread is cheap. */
+    private fun http(): OkHttpClient = client ?: HttpClient.base
 
     override suspend fun requestDeviceCode(): DeviceCodeChallenge = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -34,7 +37,7 @@ class HttpCloudSyncBackend(
             .header("Accept", "application/json")
             .header("User-Agent", AnimeUnityApi.USER_AGENT)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             if (!response.isSuccessful) throw IOException("Device code HTTP ${response.code}")
             val o = JSONObject(response.body?.string().orEmpty())
             val deviceCode = o.optString("device_code")
@@ -56,7 +59,7 @@ class HttpCloudSyncBackend(
             .header("Accept", "application/json")
             .header("User-Agent", AnimeUnityApi.USER_AGENT)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             when (response.code) {
                 200 -> {
                     val o = JSONObject(response.body?.string().orEmpty())
@@ -89,7 +92,7 @@ class HttpCloudSyncBackend(
             .header("Accept", "application/gzip, application/json")
             .header("User-Agent", AnimeUnityApi.USER_AGENT)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             when (response.code) {
                 200 -> response.body?.bytes()
                 204, 404 -> null
@@ -106,6 +109,6 @@ class HttpCloudSyncBackend(
                 .header("Authorization", "Bearer $token")
                 .header("User-Agent", AnimeUnityApi.USER_AGENT)
                 .build()
-            client.newCall(request).awaitResponse().use { it.isSuccessful }
+            http().newCall(request).awaitResponse().use { it.isSuccessful }
         }
 }

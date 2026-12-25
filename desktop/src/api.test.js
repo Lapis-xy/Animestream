@@ -193,3 +193,29 @@ test('signed URL expiry refreshes only inside the safety margin', () => {
   assert.equal(api.needsRefresh(expires, expires + 10), true);
   assert.equal(api.needsRefresh(0, 5000000000), false);
 });
+
+test('stream probe rejects invalid URLs without throwing', async () => {
+  const result = await api.probeStream('not-a-url');
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 0);
+});
+
+test('playable stream resolution retries a transient HTTP 503', async () => {
+  let attempts = 0;
+  const stream = { url: 'https://cdn.example/video.mp4', quality: 1080 };
+  const resolved = await api.resolvePlayable(123, 1080, {
+    attempts: 2,
+    resolveStream: async () => {
+      attempts++;
+      if (attempts === 1) {
+        const error = new Error('service unavailable');
+        error.status = 503;
+        throw error;
+      }
+      return stream;
+    },
+    streamProbe: async () => ({ ok: true, status: 206 }),
+  });
+  assert.equal(resolved, stream);
+  assert.equal(attempts, 2);
+});

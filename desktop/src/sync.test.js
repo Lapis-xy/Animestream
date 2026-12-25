@@ -37,6 +37,21 @@ test('sync merge keeps watched episode ids and removed continue tombstones', () 
   assert.equal(merged.removedContinue[0].removedAtMs, 300);
 });
 
+test('completed episode tombstone prevents stale cloud progress from reappearing', () => {
+  const local = normalizePayload({
+    watchedIds: [10],
+    removedContinue: [{ episodeId: 10, removedAtMs: 300 }],
+    updatedAtMs: 300,
+  });
+  const cloud = normalizePayload({
+    continueEntries: [{ animeId: 1, episodeId: 10, positionMs: 70000, updatedAt: 200 }],
+    updatedAtMs: 200,
+  });
+  const merged = SyncMergePolicy.merge(local, cloud);
+  assert.deepEqual(merged.continueEntries, []);
+  assert.deepEqual(merged.watchedIds, [10]);
+});
+
 test('avatar data round-trips and merges by revision, including removal tombstones', () => {
   const image = normalizePayload({ avatarData: 'bG9jYWw=', avatarUpdatedAtMs: 100 });
   const newerImage = normalizePayload({ avatarData: 'cmVtb3Rl', avatarUpdatedAtMs: 200 });

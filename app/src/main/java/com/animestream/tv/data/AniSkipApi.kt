@@ -9,9 +9,9 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 enum class SkipIntervalType(val apiValue: String, val buttonLabel: String, val skippedPulse: String) {
-    OP("op", "Salta intro", "⏭  Intro saltata"),
-    ED("ed", "Salta ending", "⏭  Ending saltato"),
-    RECAP("recap", "Salta recap", "⏭  Recap saltato");
+    OP("op", "Salta Sigla", "Sigla saltata"),
+    ED("ed", "Salta Ending", "Ending saltata"),
+    RECAP("recap", "Salta Recap", "Recap saltata");
 
     companion object {
         fun fromApiValue(raw: String): SkipIntervalType? =

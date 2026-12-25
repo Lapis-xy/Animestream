@@ -35,7 +35,7 @@ import java.io.IOException
 class GoogleDriveSyncBackend(
     private val clientId: String,
     private val clientSecret: String,
-    private val client: OkHttpClient = HttpClient.base,
+    private val client: OkHttpClient? = null,
     private val deviceCodeUrl: String = DEFAULT_DEVICE_CODE_URL,
     private val tokenUrl: String = DEFAULT_TOKEN_URL,
     private val driveApi: String = DEFAULT_DRIVE_API,
@@ -46,6 +46,9 @@ class GoogleDriveSyncBackend(
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val gzipType = "application/gzip".toMediaType()
+
+    /** Resolved on the first IO call, so constructing the backend on the main thread is cheap. */
+    private fun http(): OkHttpClient = client ?: HttpClient.base
 
     @Volatile
     private var cachedFileId: String? = null
@@ -65,7 +68,7 @@ class GoogleDriveSyncBackend(
             .header("Accept", "application/json")
             .header("User-Agent", userAgent)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IOException("Avvio login Google non riuscito: ${oauthError(response.code, body)}")
@@ -100,7 +103,7 @@ class GoogleDriveSyncBackend(
             .header("Accept", "application/json")
             .header("User-Agent", userAgent)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             val body = response.body?.string().orEmpty()
             if (response.isSuccessful) {
                 val o = JSONObject(body)
@@ -123,7 +126,7 @@ class GoogleDriveSyncBackend(
                 )
             } else {
                 when (val error = oauthErrorCode(body)) {
-                    "authorization_pending" -> DeviceTokenResult.Pending()
+                    "authorization_pending" -> DeviceTokenResult.Pending(slowDown = false)
                     "slow_down" -> DeviceTokenResult.Pending(slowDown = true)
                     "access_denied" -> DeviceTokenResult.Failed("Accesso negato")
                     "expired_token" -> DeviceTokenResult.Failed("Codice scaduto, riprova")
@@ -149,7 +152,7 @@ class GoogleDriveSyncBackend(
             .header("User-Agent", userAgent)
             .build()
         try {
-            client.newCall(request).awaitResponse().use { response ->
+            http().newCall(request).awaitResponse().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) return@withContext null
                 val o = JSONObject(body)
@@ -187,7 +190,7 @@ class GoogleDriveSyncBackend(
             .header("Accept", "application/gzip, */*")
             .header("User-Agent", userAgent)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             when {
                 response.isSuccessful -> {
                     cachedFileId = fileId
@@ -219,7 +222,7 @@ class GoogleDriveSyncBackend(
                     .header("Authorization", "Bearer $token")
                     .header("User-Agent", userAgent)
                 cachedEtag?.let { builder.header("If-Match", it) }
-                client.newCall(builder.build()).awaitResponse().use { response ->
+                http().newCall(builder.build()).awaitResponse().use { response ->
                     when {
                         response.isSuccessful -> {
                             cachedFileId = fileId
@@ -259,7 +262,7 @@ class GoogleDriveSyncBackend(
             .header("Accept", "application/json")
             .header("User-Agent", userAgent)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             if (response.code == 401) throw IOException(AUTH_EXPIRED_MESSAGE)
             if (!response.isSuccessful) throw IOException("Ricerca snapshot Drive HTTP ${response.code}")
             val files = JSONObject(response.body?.string().orEmpty()).optJSONArray("files")
@@ -293,7 +296,7 @@ class GoogleDriveSyncBackend(
             .header("Authorization", "Bearer $token")
             .header("User-Agent", userAgent)
             .build()
-        client.newCall(request).awaitResponse().use { response ->
+        http().newCall(request).awaitResponse().use { response ->
             if (response.code == 401) throw IOException(AUTH_EXPIRED_MESSAGE)
             if (!response.isSuccessful) return false
             val o = JSONObject(response.body?.string().orEmpty())
@@ -318,7 +321,7 @@ class GoogleDriveSyncBackend(
                 .header("Accept", "application/json")
                 .header("User-Agent", userAgent)
                 .build()
-            client.newCall(request).awaitResponse().use { response ->
+            http().newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) return Pair("", "")
                 val user = JSONObject(response.body?.string().orEmpty()).optJSONObject("user")
                     ?: return Pair("", "")

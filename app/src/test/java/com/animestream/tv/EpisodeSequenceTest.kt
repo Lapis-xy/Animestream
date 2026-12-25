@@ -44,6 +44,47 @@ class EpisodeSequenceTest {
         assertNull(EpisodeSequence.nextAfter(episodes, 999, null))
         assertNull(EpisodeSequence.nextAfter(emptyList(), 101, null))
     }
+
+    @Test
+    fun firstUnwatchedUsesOneSnapshotAndWalksTheWholeCache() {
+        // Ep 2 has no Italian track, so it is not playable in the Italian edition.
+        val pick = EpisodeSequence.firstUnwatched(episodes, edition = "ita", watchedIds = setOf(101L))
+        assertEquals(103L, pick?.episode?.id)
+        assertEquals("ita", pick?.track?.language)
+
+        // Every cached episode watched -> nothing to pick, caller must load the next block.
+        assertNull(EpisodeSequence.firstUnwatched(episodes, edition = "ita", watchedIds = setOf(101L, 103L)))
+    }
+
+    @Test
+    fun firstUnwatchedFallsBackToTheDefaultEditionWhenTheChosenOneIsMissing() {
+        val pick = EpisodeSequence.firstUnwatched(
+            episodes,
+            edition = "chn",
+            watchedIds = setOf(101L, 102L),
+        )
+        assertEquals(103L, pick?.episode?.id)
+        assertEquals("ita", pick?.track?.language)
+    }
+
+    @Test
+    fun playablePairsMirrorTheGridEditionRules() {
+        assertEquals(listOf(101L, 103L), EpisodeSequence.playablePairs(episodes, "ita").map { it.episode.id })
+        assertEquals(listOf(101L, 102L, 103L), EpisodeSequence.playablePairs(episodes, null).map { it.episode.id })
+        assertEquals(listOf(101L, 102L, 103L), EpisodeSequence.playablePairs(episodes, "chn").map { it.episode.id })
+    }
+
+    @Test
+    fun afterLoadingTheNextBlockTheFirstUnwatchedComesFromThatBlock() {
+        val block1 = (101L..103L).map {
+            Episode(it, (it - 100).toString(), listOf(VideoTrack(it * 10, "ita", 1400)))
+        }
+        val block2 = listOf(Episode(104, "4", listOf(VideoTrack(1040, "ita", 1400))))
+        val watched = block1.map { it.id }.toSet()
+        assertNull(EpisodeSequence.firstUnwatched(block1, null, watched))
+        val pick = EpisodeSequence.firstUnwatched(block1 + block2, null, watched)
+        assertEquals(104L, pick?.episode?.id)
+    }
 }
 
 class PagingPolicyTest {

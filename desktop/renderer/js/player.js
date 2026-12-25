@@ -13,7 +13,8 @@
   const SKIP_INTRO_MS = 85000;
   const MAX_VOLUME = 1.5;
   const AUTO_NEXT_COUNTDOWN_SECONDS = 5;
-  const MOVIE_COMPLETION_LEAD_MS = 10 * 60 * 1000;
+  const MOVIE_COMPLETION_LEAD_MS = 15 * 1000;
+  const STREAM_STABLE_RESET_MS = 30 * 1000;
 
   let active = false;
   let request = null;
@@ -34,6 +35,8 @@
   let seekPreviewTime = null;
   let seekPreviewTimer = null;
   let sameQualityRetryAttempted = false;
+  let streamErrorShown = false;
+  let streamRecoveryResetTimer = null;
   let fallbackQualities = null;
   let recoveryInProgress = false;
   let pendingSeek = null;
@@ -199,10 +202,10 @@
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
-      pulse('▶  Riproduci');
+      pulse('Riproduci');
     } else {
       v.pause();
-      pulse('⏸  Pausa');
+      pulse('Pausa');
     }
     showOverlay();
   }
@@ -216,7 +219,7 @@
     v.currentTime = Math.max(0, Math.min(max, v.currentTime + deltaMs / 1000));
     pendingSeek = v.currentTime * 1000;
     scheduleSeekRecovery(pendingSeek);
-    pulse(deltaMs >= 0 ? '»  +' + Math.round(deltaMs / 1000) + 's' : '«  ' + Math.round(deltaMs / 1000) + 's');
+    pulse((deltaMs >= 0 ? '+' : '-') + Math.abs(Math.round(deltaMs / 1000)) + 's');
     showOverlay();
   }
 
@@ -238,6 +241,32 @@
     watchdogTimer = null;
     seekRecoveryTargetMs = null;
     seekRecoveryAttempts = 0;
+  }
+
+  function resetStreamRecovery() {
+    clearTimeout(streamRecoveryResetTimer);
+    streamRecoveryResetTimer = null;
+    sameQualityRetryAttempted = false;
+    streamErrorShown = false;
+  }
+
+  function scheduleStreamRecoveryReset() {
+    clearTimeout(streamRecoveryResetTimer);
+    const startedAt = Number(video().currentTime) || 0;
+    streamRecoveryResetTimer = setTimeout(() => {
+      streamRecoveryResetTimer = null;
+      const v = video();
+      if (active && !v.paused && v.readyState >= 2 && Number(v.currentTime) - startedAt >= 5) {
+        sameQualityRetryAttempted = false;
+        streamErrorShown = false;
+      }
+    }, STREAM_STABLE_RESET_MS);
+  }
+
+  function showPlaybackError(message) {
+    if (streamErrorShown) return;
+    streamErrorShown = true;
+    AS.toast(message);
   }
 
   function scheduleSeekRecovery(targetMs) {
@@ -810,7 +839,7 @@
       rendition,
       stream,
     };
-    sameQualityRetryAttempted = false;
+    resetStreamRecovery();
     fallbackQualities = null;
     recoveryInProgress = false;
     clearTimeout(saveTimer);
@@ -863,7 +892,7 @@
     pendingSeek = null;
     pendingPosition = req.positionMs && req.positionMs > 5000 ? req.positionMs : null;
     episodeCompleted = false;
-    sameQualityRetryAttempted = false;
+    resetStreamRecovery();
     fallbackQualities = null;
     recoveryInProgress = false;
     nextRequest = null;
@@ -905,7 +934,7 @@
       resetSeekRecovery();
       request.rendition = r;
       request.stream = stream;
-      sameQualityRetryAttempted = false;
+      resetStreamRecovery();
       fallbackQualities = null;
       recoveryInProgress = false;
       $('#pQualityLabel').textContent = r.quality + 'p';
@@ -920,6 +949,7 @@
     resetSeekPreview('');
     clearNextCountdown();
     autoNextCountdownTriggered = false;
+    resetStreamRecovery();
     nextPlayback = null;
     nextRequest = null;
     startNextWhenReady = false;
@@ -1000,7 +1030,7 @@
   }
 
   async function completeEpisode() {
-    if (!request) return;
+    if (!request || episodeCompleted) return;
     const completedRequest = request;
     episodeCompleted = true;
     clearTimeout(saveTimer);
@@ -1035,7 +1065,7 @@
     v.addEventListener('timeupdate', () => {
       updateProgress();
       const positionMs = Number(v.currentTime) * 1000;
-      if (isMoviePlayback() && Number(v.duration) > 0 &&
+      if (!episodeCompleted && isMoviePlayback() && Number(v.duration) > 0 &&
         (Number(v.duration) - Number(v.currentTime)) * 1000 <= MOVIE_COMPLETION_LEAD_MS) {
         completeEpisode();
       }
@@ -1085,12 +1115,10 @@
       clearTimeout(watchdogTimer);
       watchdogTimer = null;
       seekRecoveryTargetMs = null;
+      scheduleStreamRecoveryReset();
     });
     v.addEventListener('ended', () => {
-      if (!episodeCompleted) {
-        episodeCompleted = true;
-        completeEpisode();
-      }
+      if (!episodeCompleted) completeEpisode();
       if ((AS.state.watch || {}).autoPlayNext) {
         if (!nextRequest && !nextPlayback) {
           endingPromptShown = true;
@@ -1169,7 +1197,9 @@
   }
 
   async function handleVideoError() {
-    if (!active || !request || recoveryInProgress) return;
+    if (!active || !request || recoveryInProgress || streamErrorShown) return;
+    clearTimeout(streamRecoveryResetTimer);
+    streamRecoveryResetTimer = null;
     const failedRequest = request;
     const code = video().error ? video().error.code : 0;
     if (!sameQualityRetryAttempted) {
@@ -1182,9 +1212,9 @@
         if (code === 4) {
           const recovery = await tryLowerQualityRecovery(failedRequest);
           if (recovery.recovered) return;
-          AS.toast(playbackErrorMessage(code, recovery.error || error));
+          showPlaybackError(playbackErrorMessage(code, recovery.error || error));
         } else {
-          AS.toast('Rinnovo del collegamento non riuscito: ' + (AS.cleanError(error) || 'errore di rete'));
+          showPlaybackError('Rinnovo del collegamento non riuscito: ' + (AS.cleanError(error) || 'errore di rete'));
         }
       } finally {
         recoveryInProgress = false;
@@ -1196,14 +1226,14 @@
       recoveryInProgress = true;
       try {
         const recovery = await tryLowerQualityRecovery(failedRequest);
-        if (!recovery.recovered) AS.toast(playbackErrorMessage(code, recovery.error));
+        if (!recovery.recovered) showPlaybackError(playbackErrorMessage(code, recovery.error));
       } finally {
         recoveryInProgress = false;
       }
       return;
     }
 
-    AS.toast(playbackErrorMessage(code));
+    showPlaybackError(playbackErrorMessage(code));
   }
 
   async function tryLowerQualityRecovery(failedRequest) {
