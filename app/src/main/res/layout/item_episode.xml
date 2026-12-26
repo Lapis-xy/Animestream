@@ -2,12 +2,12 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="5dp"
+    android:layout_margin="4dp"
     android:background="@drawable/bg_episode"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center"
-    android:minHeight="72dp"
+    android:minHeight="78dp"
     android:orientation="vertical"
     android:paddingLeft="4dp"
     android:paddingTop="5dp"
@@ -22,7 +22,7 @@
         android:fontFamily="sans-serif"
         android:maxLines="1"
         android:textColor="@color/text"
-        android:textSize="18sp"
+        android:textSize="19sp"
         android:textStyle="bold" />
 
     <TextView
@@ -43,6 +43,6 @@
         android:ellipsize="end"
         android:fontFamily="monospace"
         android:maxLines="1"
-        android:textColor="#B9C6D6"
+        android:textColor="@color/muted"
         android:textSize="9sp" />
 </LinearLayout>

@@ -72,6 +72,10 @@ class SearchScreen(private val activity: MainActivity) : Screen {
     }
 
     init {
+        val metrics = activity.resources.displayMetrics
+        b.searchBackdropFrame.layoutParams = b.searchBackdropFrame.layoutParams.apply {
+            height = minOf((0.95f * metrics.heightPixels).toInt(), (0.54f * metrics.widthPixels).toInt())
+        }
         b.rvResults.layoutManager = GridLayoutManager(activity, spanCount())
         b.rvResults.adapter = adapter
         b.rvResults.itemAnimator = null
@@ -167,8 +171,10 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         })
     }
 
-    private fun spanCount(): Int =
-        (activity.resources.configuration.screenWidthDp / 156).coerceAtLeast(2)
+    private fun spanCount(): Int {
+        val availableDp = (activity.resources.configuration.screenWidthDp - 82).coerceAtLeast(320)
+        return (availableDp / 156).coerceAtLeast(2)
+    }
 
     private fun buildSuggestions() {
         val density = activity.resources.displayMetrics.density
@@ -176,9 +182,10 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         for (title in SearchControls.SUGGESTIONS) {
             val chip = TextView(activity).apply {
                 text = title
-                textSize = 13f
-                setTextColor(0xFFD9F7E7.toInt())
+                textSize = 12f
+                setTextColor(0xFFFFFFFF.toInt())
                 setBackgroundResource(R.drawable.bg_search_suggestion)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(
                     (14 * density).toInt(),
                     (7 * density).toInt(),
@@ -342,7 +349,7 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         b.tvStatus.isClickable = action != null
         b.tvStatus.setOnClickListener(if (action != null) View.OnClickListener { action() } else null)
         b.tvStatus.setTextColor(
-            ContextCompat.getColor(activity, if (action != null) R.color.primary else R.color.text_soft)
+            ContextCompat.getColor(activity, if (action != null) R.color.error_accent else R.color.text_soft)
         )
         if (action == null && b.tvStatus.isFocused) {
             b.tvStatus.post {

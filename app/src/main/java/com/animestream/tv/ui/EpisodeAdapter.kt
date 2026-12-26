@@ -118,12 +118,12 @@ class EpisodeAdapter(
 
         val numColor = when {
             watched -> 0xFF93DFB4.toInt()
-            inProgress -> ContextCompat.getColor(ctx, R.color.primary)
+            inProgress -> 0xFFFF829C.toInt()
             else -> ContextCompat.getColor(ctx, R.color.text)
         }
         val stateColor = when {
             watched -> 0xFF93DFB4.toInt()
-            inProgress -> ContextCompat.getColor(ctx, R.color.primary)
+            inProgress -> 0xFFFF829C.toInt()
             else -> ContextCompat.getColor(ctx, R.color.muted)
         }
         b.tvEpNum.text = number

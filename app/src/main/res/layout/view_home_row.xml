@@ -24,9 +24,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="14dp"
-            android:layout_marginTop="10dp"
             android:fontFamily="monospace"
-            android:textColor="@color/muted"
+            android:textColor="@color/error_accent"
             android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>

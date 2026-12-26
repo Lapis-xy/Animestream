@@ -1,5 +1,7 @@
 package com.animestream.tv.ui
 
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -27,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * Full-bleed Home matching desktop 1.9.0: cinematic hero with genres, list toggle,
@@ -88,6 +91,7 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     }
 
     init {
+        applyHeroMetrics()
         b.btnHeroWatch.tvFocus(1.06f, false)
         b.btnHeroAddToList.tvFocus(1.05f, false)
         b.btnHeroPrev.tvFocus(1.05f, false)
@@ -150,6 +154,44 @@ class HomeScreen(private val activity: MainActivity) : Screen {
 
     // ------------------------------------------------------------------ // ROWS
 
+    /** Desktop 1.9.0 hero: min(520px, 58vh) with a 410px floor; 500px on narrow windows. */
+    private fun heroHeightPx(): Int {
+        val metrics = activity.resources.displayMetrics
+        val widthDp = activity.resources.configuration.screenWidthDp
+        return if (widthDp <= 620) {
+            (500 * metrics.density).toInt()
+        } else {
+            minOf((520 * metrics.density).toInt(), (metrics.heightPixels * 0.58f).toInt())
+                .coerceAtLeast((410 * metrics.density).toInt())
+        }
+    }
+
+    private fun applyHeroMetrics() {
+        val metrics = activity.resources.displayMetrics
+        val density = metrics.density
+        val widthDp = activity.resources.configuration.screenWidthDp
+        val narrow = widthDp <= 620
+        b.heroFrame.layoutParams = b.heroFrame.layoutParams.apply { height = heroHeightPx() }
+        val horizontal = (if (narrow) 20f else (widthDp * 0.05f).coerceIn(24f, 76f)) * density
+        b.heroContent.setPadding(
+            horizontal.toInt(),
+            b.heroContent.paddingTop,
+            horizontal.toInt(),
+            (42 * density).toInt(),
+        )
+        val titleSp = if (narrow) {
+            (widthDp * 0.08f).coerceIn(27f, 38f)
+        } else {
+            (widthDp * 4f / 100f).coerceIn(30f, 54f)
+        }
+        b.tvHeroTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp)
+        b.tvHeroPlot.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (narrow) 12f else 14f)
+        val dotsLp = b.heroDotsContainer.layoutParams as android.widget.FrameLayout.LayoutParams
+        dotsLp.marginEnd = ((if (narrow) 20 else 36) * density).toInt()
+        dotsLp.bottomMargin = ((if (narrow) 19 else 34) * density).toInt()
+        b.heroDotsContainer.layoutParams = dotsLp
+    }
+
     private fun addRow(
         title: String,
         cacheKey: String,
@@ -158,6 +200,21 @@ class HomeScreen(private val activity: MainActivity) : Screen {
     ) {
         val rowBinding = ViewHomeRowBinding.inflate(LayoutInflater.from(activity), b.rowsContainer, false)
         rowBinding.tvRowTitle.text = title
+        if (isTrending) {
+            // Desktop [data-row="trending"] .section-title::before: 7dp pink-to-coral dot.
+            val density = activity.resources.displayMetrics.density
+            val size = (7 * density).toInt()
+            val dot = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.LINEAR_GRADIENT
+                orientation = GradientDrawable.Orientation.TL_BR
+                colors = intArrayOf(0xFFF22958.toInt(), 0xFFFF653B.toInt())
+                setSize(size, size)
+                setBounds(0, 0, size, size)
+            }
+            rowBinding.tvRowTitle.setCompoundDrawablesRelative(dot, null, null, null)
+            rowBinding.tvRowTitle.compoundDrawablePadding = (9 * density).toInt()
+        }
         rowBinding.btnRowPrev.tvFocus(1.05f, false)
         rowBinding.btnRowNext.tvFocus(1.05f, false)
         val adapter = AnimeCardAdapter(isGrid = false) { openDetail(activity, it) }
@@ -268,7 +325,7 @@ class HomeScreen(private val activity: MainActivity) : Screen {
                 setRowSkeleton(row, false)
                 row.binding.tvRowEmpty.visibility = View.GONE
                 val msg = e.message ?: "Errore di rete"
-                showRowStatus(row, "Errore: $msg - premi Invio per riprovare", R.color.primary) {
+                showRowStatus(row, "Errore: $msg - premi Invio per riprovare", R.color.error_accent) {
                     loadRow(row)
                 }
             }
@@ -368,7 +425,7 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             showEmptyHero()
             return
         }
-        b.tvHeroTitle.text = item.title.ifBlank { "Sconosciuto" }
+        b.tvHeroTitle.text = item.title.ifBlank { "Sconosciuto" }.uppercase(Locale.ITALIAN)
         renderGenres(item)
         val score = item.score?.trim().orEmpty()
         if (score.isNotEmpty() && score != "0" && score != "0.0") {
@@ -388,7 +445,7 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         parseHexColor(item.posterColor)?.let { b.heroFrame.setBackgroundColor(it) }
         val density = activity.resources.displayMetrics.density
         val widthPx = activity.resources.displayMetrics.widthPixels.coerceAtMost(1280)
-        val heightPx = (408 * density).toInt()
+        val heightPx = heroHeightPx()
         ImageLoader.load(
             b.imgHero,
             item.bannerUrl.ifBlank { item.posterUrl },

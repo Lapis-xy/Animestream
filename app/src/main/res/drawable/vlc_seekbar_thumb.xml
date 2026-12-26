@@ -3,8 +3,11 @@
     <item android:state_focused="true">
         <shape android:shape="oval">
             <size android:width="22dp" android:height="22dp" />
-            <solid android:color="@color/vlc_orange" />
-            <stroke android:width="3dp" android:color="#FFFFFF" />
+            <gradient
+                android:angle="0"
+                android:startColor="#F22958"
+                android:endColor="#FF653B" />
+            <stroke android:width="2.5dp" android:color="#E6FFFFFF" />
         </shape>
     </item>
     <item android:state_pressed="true">
@@ -17,7 +20,10 @@
     <item>
         <shape android:shape="oval">
             <size android:width="14dp" android:height="14dp" />
-            <solid android:color="@color/vlc_orange" />
+            <gradient
+                android:angle="0"
+                android:startColor="#F22958"
+                android:endColor="#FF653B" />
         </shape>
     </item>
 </selector>

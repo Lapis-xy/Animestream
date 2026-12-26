@@ -22,9 +22,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Single activity hosting the four tabs with a floating AnimeTV-style top bar:
- * brand + search/home/list on the left, synced account pill (avatar + nickname),
- * settings gear and live clock on the right.
+ * Single activity hosting the four tabs next to the 1.9.0 vertical rail: brand, avatar-only
+ * account chip, Home/Search/List tabs, settings gear and live clock. Screens live in the
+ * area to the right of the 82dp rail, like the desktop `left: 82px` shell.
  */
 class MainActivity : ComponentActivity() {
 
@@ -63,16 +63,14 @@ class MainActivity : ComponentActivity() {
         setContentView(binding.root)
 
         screens = listOf(HomeScreen(this), SearchScreen(this), ListScreen(this), SettingsScreen(this))
-        val topPadPx = (64 * resources.displayMetrics.density).toInt()
-        for ((i, screen) in screens.withIndex()) {
-            // Home bleeds behind the floating top bar; other tabs sit cleanly below it.
-            val topPad = if (i == TAB_HOME) 0 else topPadPx
-            screen.view.setPadding(
-                screen.view.paddingLeft,
-                screen.view.paddingTop + topPad,
-                screen.view.paddingRight,
-                screen.view.paddingBottom,
-            )
+        // Every tab fills the viewport to the right of the 82dp sidebar.
+        binding.screenContainer.setPadding(
+            (SIDEBAR_WIDTH_DP * resources.displayMetrics.density).toInt(),
+            0,
+            0,
+            0,
+        )
+        for (screen in screens) {
             binding.screenContainer.addView(
                 screen.view,
                 FrameLayout.LayoutParams(
@@ -198,5 +196,6 @@ class MainActivity : ComponentActivity() {
         const val TAB_LIST = 2
         const val TAB_SETTINGS = 3
         private const val STATE_TAB = "tab"
+        private const val SIDEBAR_WIDTH_DP = 82
     }
 }

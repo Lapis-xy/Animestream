@@ -94,6 +94,7 @@ class DetailActivity : ComponentActivity() {
         }
         record = parsed
 
+        applyDetailMetrics()
         bindHeader()
         // Until episodes arrive, derive editions from the archive languages so the smoke test
         // and immediate header are complete; the authoritative set is updated from episodes.
@@ -209,6 +210,97 @@ class DetailActivity : ComponentActivity() {
 
     private fun spanCount(): Int = (resources.configuration.screenWidthDp / 150).coerceAtLeast(3)
 
+    /** Desktop 1.9.0 detail hero metrics: wide banner, lifted poster and fluid paddings. */
+    private fun applyDetailMetrics() {
+        val metrics = resources.displayMetrics
+        val density = metrics.density
+        val widthDp = resources.configuration.screenWidthDp
+        val narrow = widthDp <= 620
+
+        val bannerHeight = if (narrow) {
+            (340 * density).toInt()
+        } else {
+            (metrics.heightPixels * 0.43f).toInt()
+                .coerceIn((300 * density).toInt(), (500 * density).toInt())
+        }
+        b.detailBanner.layoutParams = b.detailBanner.layoutParams.apply { height = bannerHeight }
+
+        val backStart = (if (narrow) 16f else (widthDp * 4f / 100f).coerceIn(20f, 56f)) * density
+        val backLp = b.btnDetailBack.layoutParams as android.widget.FrameLayout.LayoutParams
+        backLp.marginStart = backStart.toInt()
+        backLp.topMargin = ((if (narrow) 16 else 22) * density).toInt()
+        b.btnDetailBack.layoutParams = backLp
+
+        val overlap = if (narrow) {
+            (-92 * density).toInt()
+        } else {
+            (-metrics.heightPixels * 0.15f).toInt()
+                .coerceIn((-156 * density).toInt(), (-104 * density).toInt())
+        }
+        val inlineDp = if (narrow) 16f else (widthDp * 5f / 100f).coerceIn(20f, 76f)
+        val inlinePx = (inlineDp * density).toInt()
+        val headLp = b.detailHead.layoutParams as LinearLayout.LayoutParams
+        headLp.topMargin = overlap
+        b.detailHead.layoutParams = headLp
+        b.detailHead.setPadding(inlinePx, 0, inlinePx, 0)
+
+        val posterW = (if (narrow) {
+            108f
+        } else if (widthDp <= 900) {
+            145f
+        } else {
+            (widthDp * 15f / 100f).coerceIn(135f, 190f)
+        } * density).toInt()
+        b.imgPoster.layoutParams = LinearLayout.LayoutParams(posterW, (posterW * 1.5f).toInt())
+
+        val infoLp = b.detailInfo.layoutParams as LinearLayout.LayoutParams
+        infoLp.marginStart = ((if (narrow) 14f else if (widthDp <= 900) 20f else 28f) * density).toInt()
+        b.detailInfo.layoutParams = infoLp
+        b.detailInfo.setPadding(0, ((if (narrow) 4 else if (widthDp <= 900) 8 else 14) * density).toInt(), 0, 0)
+
+        val titleSp = if (narrow) {
+            (widthDp * 6f / 100f).coerceIn(22f, 30f)
+        } else {
+            (widthDp * 3.5f / 100f).coerceIn(28f, 48f)
+        }
+        b.tvTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, titleSp)
+        b.tvMeta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (narrow) 10f else 12f)
+        b.tvGenres.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (narrow) 10f else 12f)
+        b.tvPlot.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (narrow) 11f else 14f)
+        b.tvPlot.maxLines = if (narrow) 2 else 3
+        val actionsLp = b.detailActions.layoutParams as LinearLayout.LayoutParams
+        actionsLp.topMargin = ((if (narrow) 11 else 17) * density).toInt()
+        b.detailActions.layoutParams = actionsLp
+        if (narrow) {
+            b.btnWatch.minHeight = (36 * density).toInt()
+            b.btnWatch.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+            b.btnWatch.setPadding((13 * density).toInt(), 0, (13 * density).toInt(), 0)
+            val listLp = b.btnListStatus.layoutParams as LinearLayout.LayoutParams
+            listLp.marginStart = (7 * density).toInt()
+            b.btnListStatus.layoutParams = listLp
+            b.btnListStatus.minHeight = (36 * density).toInt()
+            b.btnListStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+            b.btnListStatus.setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+        }
+
+        b.detailEditions.setPadding(inlinePx, b.detailEditions.paddingTop, inlinePx, b.detailEditions.paddingBottom)
+        b.seasonSection.setPadding(inlinePx, b.seasonSection.paddingTop, inlinePx, b.seasonSection.paddingBottom)
+
+        val headPanelLp = b.episodePanelHead.layoutParams as LinearLayout.LayoutParams
+        headPanelLp.leftMargin = inlinePx
+        headPanelLp.rightMargin = inlinePx
+        headPanelLp.topMargin = (26 * density).toInt()
+        b.episodePanelHead.layoutParams = headPanelLp
+        b.episodeFilters.setPadding(inlinePx, b.episodeFilters.paddingTop, inlinePx, b.episodeFilters.paddingBottom)
+        b.rvEpisodes.setPadding(inlinePx, b.rvEpisodes.paddingTop, inlinePx, (20 * density).toInt())
+        if (narrow) {
+            b.tvEpisodesLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 21f)
+            val searchLp = b.etEpisodeSearch.layoutParams as LinearLayout.LayoutParams
+            searchLp.width = (135 * density).toInt()
+            b.etEpisodeSearch.layoutParams = searchLp
+        }
+    }
+
     private fun bindHeader() {
         b.tvTitle.text = record.title
         b.tvMeta.text = record.metaLine()
@@ -230,13 +322,16 @@ class DetailActivity : ComponentActivity() {
         }
         val density = resources.displayMetrics.density
         val widthPx = resources.displayMetrics.widthPixels.coerceAtMost(1280)
+        val bannerLp = b.detailBanner.layoutParams
+        val bannerHeightPx = if (bannerLp.height > 0) bannerLp.height else (300 * density).toInt()
+        val posterWidthPx = if (b.imgPoster.layoutParams.width > 0) b.imgPoster.layoutParams.width else (145 * density).toInt()
         if (record.bannerUrl.isNotBlank()) {
             b.imgBanner.visibility = View.VISIBLE
             ImageLoader.load(
                 b.imgBanner,
                 record.bannerUrl,
                 widthPx,
-                (96 * density).toInt(),
+                bannerHeightPx,
             )
         } else {
             // Desktop only assigns the banner <img> when bannerUrl exists; otherwise the
@@ -248,8 +343,8 @@ class DetailActivity : ComponentActivity() {
         ImageLoader.load(
             b.imgPoster,
             record.posterUrl,
-            (64 * density).toInt(),
-            (88 * density).toInt(),
+            posterWidthPx,
+            (posterWidthPx * 1.5f).toInt(),
         )
     }
 
@@ -339,7 +434,7 @@ class DetailActivity : ComponentActivity() {
                 orientation = LinearLayout.VERTICAL
                 background = ContextCompat.getDrawable(this@DetailActivity, R.drawable.bg_season_card)
                 isSelected = season.current
-                setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+                setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
                 contentDescription = "$label · ${season.title}" +
                     if (season.year > 0) " · ${season.year}" else ""
                 if (!season.current) {

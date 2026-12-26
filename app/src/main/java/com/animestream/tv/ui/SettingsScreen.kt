@@ -282,7 +282,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
             b.tvProfileAvatar.text = initial
             b.tvProfileName.text = label
             b.tvDrivePill.setBackgroundResource(R.drawable.bg_status_pill_on)
-            b.tvDrivePill.setTextColor(ContextCompat.getColor(activity, R.color.green_stroke))
+            b.tvDrivePill.setTextColor(ContextCompat.getColor(activity, R.color.sync_on_text))
             b.tvDrivePill.text = if (SyncManager.isDirty()) "Sync in attesa" else if (drive) "Google Drive attivo" else "Connesso"
 
             b.tvAccountStatus.text = buildString {
@@ -305,7 +305,7 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
             b.tvProfileAvatar.text = "+"
             b.tvProfileName.text = "Modalità offline"
             b.tvDrivePill.setBackgroundResource(R.drawable.bg_status_pill_off)
-            b.tvDrivePill.setTextColor(ContextCompat.getColor(activity, R.color.muted))
+            b.tvDrivePill.setTextColor(ContextCompat.getColor(activity, R.color.sync_off_text))
             b.tvDrivePill.text = "Offline"
 
             b.tvAccountStatus.text = if (configured) {

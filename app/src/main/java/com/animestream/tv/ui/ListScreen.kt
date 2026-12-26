@@ -67,9 +67,15 @@ class ListScreen(private val activity: MainActivity) : Screen {
     )
 
     init {
+        // The rail takes the left 82dp: measure the remaining viewport like the desktop shell.
+        val metrics = activity.resources.displayMetrics
         val screenWidthDp = activity.resources.configuration.screenWidthDp
-        val continueCols = (screenWidthDp / 260).coerceIn(2, 4)
-        val cols = (screenWidthDp / 160).coerceAtLeast(4)
+        val availableDp = (screenWidthDp - 82).coerceAtLeast(320)
+        val continueCols = (availableDp / 260).coerceIn(1, 6)
+        val cols = (availableDp / 160).coerceAtLeast(4)
+        b.listBackdropFrame.layoutParams = b.listBackdropFrame.layoutParams.apply {
+            height = minOf((0.95f * metrics.heightPixels).toInt(), (0.54f * metrics.widthPixels).toInt())
+        }
         b.rvContinueList.layoutManager = GridLayoutManager(activity, continueCols)
         b.rvContinueList.adapter = continueAdapter
         b.rvContinueList.itemAnimator = null

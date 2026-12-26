@@ -14,17 +14,18 @@
         android:orientation="vertical"
         android:paddingBottom="32dp">
 
-        <!-- FULL-BLEED HERO -->
+        <!-- FULL-BLEED HERO: height is computed in HomeScreen like min(520px, 58vh). -->
         <FrameLayout
             android:id="@+id/heroFrame"
             android:layout_width="match_parent"
-            android:layout_height="408dp">
+            android:layout_height="420dp"
+            android:background="@color/hero_bg">
 
             <ImageView
                 android:id="@+id/imgHero"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/surface"
+                android:background="@color/hero_bg"
                 android:contentDescription="Banner"
                 android:scaleType="centerCrop" />
 
@@ -40,15 +41,16 @@
                 android:layout_height="match_parent"
                 android:background="@drawable/gradient_hero" />
 
-            <!-- Hero text + hunger-games style CTA pair + inline rating/meta. -->
+            <!-- Hero text + watch/list CTA pair + inline rating/meta. -->
             <LinearLayout
+                android:id="@+id/heroContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|start"
                 android:orientation="vertical"
                 android:paddingLeft="36dp"
                 android:paddingRight="36dp"
-                android:paddingBottom="28dp">
+                android:paddingBottom="42dp">
 
                 <TextView
                     android:id="@+id/tvHeroKicker"
@@ -65,17 +67,20 @@
                     android:id="@+id/tvHeroTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:layout_marginEnd="260dp"
                     android:ellipsize="end"
                     android:fontFamily="sans-serif"
+                    android:letterSpacing="-0.035"
+                    android:lineSpacingMultiplier="1.04"
                     android:maxLines="2"
-                    android:shadowColor="#CC000000"
-                    android:shadowDy="2"
-                    android:shadowRadius="8"
+                    android:shadowColor="#BF000000"
+                    android:shadowDx="0"
+                    android:shadowDy="3"
+                    android:shadowRadius="9"
                     android:text="Caricamento…"
                     android:textColor="#FFFFFF"
-                    android:textSize="34sp"
+                    android:textSize="36sp"
                     android:textStyle="bold" />
 
                 <LinearLayout
@@ -94,7 +99,7 @@
                     android:ellipsize="end"
                     android:lineSpacingExtra="3dp"
                     android:maxLines="3"
-                    android:shadowColor="#AA000000"
+                    android:shadowColor="#66000000"
                     android:shadowDy="1"
                     android:shadowRadius="4"
                     android:textColor="#D0D2DB"
@@ -112,10 +117,10 @@
                         style="@style/BtnPrimary"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:paddingLeft="24dp"
-                        android:paddingTop="10dp"
-                        android:paddingRight="24dp"
-                        android:paddingBottom="10dp"
+                        android:paddingLeft="22dp"
+                        android:paddingTop="11dp"
+                        android:paddingRight="22dp"
+                        android:paddingBottom="11dp"
                         android:text="▶  Guarda ora"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -173,7 +178,6 @@
                 android:layout_height="48dp"
                 android:layout_gravity="start|center_vertical"
                 android:layout_marginStart="14dp"
-                android:layout_marginBottom="24dp"
                 android:background="@drawable/bg_hero_arrow"
                 android:clickable="true"
                 android:contentDescription="Titolo precedente"
@@ -190,7 +194,6 @@
                 android:layout_height="48dp"
                 android:layout_gravity="end|center_vertical"
                 android:layout_marginEnd="14dp"
-                android:layout_marginBottom="24dp"
                 android:background="@drawable/bg_hero_arrow"
                 android:clickable="true"
                 android:contentDescription="Titolo successivo"

@@ -865,7 +865,7 @@ class PlayerActivity : ComponentActivity() {
             if (ending) R.drawable.bg_next_start_ending else R.drawable.bg_next_start
         )
         b.btnNextStart.setTextColor(
-            if (ending) 0xFF211306.toInt() else 0xFF07130C.toInt()
+            if (ending) 0xFF211306.toInt() else 0xFFFFFFFF.toInt()
         )
         b.overlayNext.visibility = View.VISIBLE
     }

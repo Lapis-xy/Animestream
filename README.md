@@ -430,11 +430,10 @@ In `desktop/` sono inclusi **solo i sorgenti** del client desktop Electron 1.9.0
 store, API, cache, sync, script di build). Non sono presenti né distribuiti eseguibili,
 installer o ZIP; `desktop/dist/` e `desktop/node_modules/` sono ignorati da Git.
 
-> **Nota**: i due PNG di sfondo pesanti (`desktop/renderer/assets/list-hero-hq.png` e
-> `list-hero.png`, ~9 MB) non sono inclusi nel repository per non appesantirlo. Il piccolo
-> `torii-icon.png` è incluso. Senza quei due file il client desktop funziona comunque, ma
-> gli sfondi hero non vengono mostrati; se servono, aggiungili in locale in
-> `desktop/renderer/assets/`.
+> **Nota**: gli asset grafici del desktop 1.9.0 (`desktop/renderer/assets/torii-icon.png`,
+> `list-hero-hq.png` e `list-hero.png`) sono inclusi nel repository e negli asset di release;
+> gli stessi PNG sono copiati in `app/src/main/res/drawable-nodpi/` e usati dall'app Android TV
+> per la sidebar, la Libreria e la Ricerca.
 
 Per eseguire o compilare il desktop localmente (serve il client OAuth Google Drive per la
 sync, vedi [`desktop/README.md`](desktop/README.md)):
@@ -509,7 +508,8 @@ eseguiti dalla build Android.
   testato specificamente su Fire OS 5 / Android 5.1 né su emulatori Android TV.
 - `targetSdk 35`: su Android 15 il sistema forza l'edge-to-edge; i layout radice usano
   `fitsSystemWindows` per non finire sotto le barre.
-- I due PNG hero grandi del desktop non sono inclusi nel repository (vedi sopra).
+- Gli asset grafici desktop (`torii-icon.png`, `list-hero-hq.png`, `list-hero.png`) sono
+  inclusi nel repository e negli asset di release (vedi sopra).
 
 ---
 

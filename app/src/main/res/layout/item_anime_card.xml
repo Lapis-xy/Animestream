@@ -6,7 +6,7 @@
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="6dp">
+    android:padding="5dp">
 
     <FrameLayout
         android:id="@+id/posterFrame"
@@ -72,6 +72,6 @@
         android:ellipsize="end"
         android:lineSpacingExtra="1dp"
         android:maxLines="2"
-        android:textColor="@color/text"
+        android:textColor="@color/card_title"
         android:textSize="12sp" />
 </LinearLayout>

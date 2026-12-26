@@ -21,7 +21,10 @@
             <shape android:shape="rectangle">
                 <corners android:radius="99dp" />
                 <size android:height="5dp" />
-                <solid android:color="@color/vlc_orange" />
+                <gradient
+                    android:angle="0"
+                    android:startColor="#F22958"
+                    android:endColor="#FF653B" />
             </shape>
         </clip>
     </item>
