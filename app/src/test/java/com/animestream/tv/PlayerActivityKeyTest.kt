@@ -178,4 +178,29 @@ class PlayerActivityKeyTest {
         assertEquals(View.VISIBLE, overlay.visibility)
         close(controller)
     }
+
+    @Test
+    fun hidingOverlayFocusesPlayPauseBeforeReturningToRoot() {
+        val controller = launch()
+        val activity = controller.get()
+        val playPause = activity.findViewById<View>(R.id.btnPlayPause)
+        val seekBar = activity.findViewById<View>(R.id.seekBar)
+        val overlay = activity.findViewById<View>(R.id.overlayBottom)
+        val root = activity.findViewById<View>(R.id.playerRoot)
+
+        assertTrue(down(activity, KeyEvent.KEYCODE_DPAD_DOWN))
+        assertTrue(playPause.isFocused)
+        assertTrue(down(activity, KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(seekBar.isFocused)
+
+        assertTrue(down(activity, KeyEvent.KEYCODE_DPAD_UP))
+        assertTrue(playPause.isFocused)
+        assertFalse(seekBar.isFocused)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+        assertEquals(View.GONE, overlay.visibility)
+        assertTrue(root.isFocused)
+        assertFalse(seekBar.isFocused)
+        close(controller)
+    }
 }

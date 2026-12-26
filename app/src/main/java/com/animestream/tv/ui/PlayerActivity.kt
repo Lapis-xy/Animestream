@@ -1550,7 +1550,9 @@ class PlayerActivity : ComponentActivity() {
         for (v in controlViews()) {
             if (v.isFocused) v.clearFocus()
         }
-        b.playerRoot.requestFocus()
+        // While the controls fade out, keep focus on play/pause instead of the seekbar;
+        // once the bar is gone the animation end action returns focus to the player root.
+        if (!b.btnPlayPause.requestFocus()) b.playerRoot.requestFocus()
     }
 
     // ------------------------------------------------------------------ // COMPLETION
@@ -1982,7 +1984,12 @@ class PlayerActivity : ComponentActivity() {
                 if (!overlayVisible) b.overlayTop.visibility = View.GONE
             }.start()
             b.overlayBottom.animate().alpha(0f).setDuration(120).withEndAction {
-                if (!overlayVisible) b.overlayBottom.visibility = View.GONE
+                if (!overlayVisible) {
+                    b.overlayBottom.visibility = View.GONE
+                    // Once the bar is really gone the focused pause button loses its window;
+                    // keep the root as the fallback target until the next reveal.
+                    b.playerRoot.requestFocus()
+                }
             }.start()
         }
     }

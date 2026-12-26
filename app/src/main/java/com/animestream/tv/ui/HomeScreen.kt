@@ -313,6 +313,7 @@ class HomeScreen(private val activity: MainActivity) : Screen {
                 row.loaded = true
                 row.hasCachedData = list.isNotEmpty()
                 applyRowItems(row, list)
+                if (row.isTrending) applyHero(list)
                 setRowSkeleton(row, false)
                 hideRowStatus(row)
                 if (list.isNotEmpty()) {
@@ -324,6 +325,12 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             }.onFailure { e ->
                 setRowSkeleton(row, false)
                 row.binding.tvRowEmpty.visibility = View.GONE
+                if (row.isTrending && heroItems.isEmpty()) {
+                    heroItems = emptyList()
+                    heroIndex = 0
+                    stopHeroTimer()
+                    showEmptyHero()
+                }
                 val msg = e.message ?: "Errore di rete"
                 showRowStatus(row, "Errore: $msg - premi Invio per riprovare", R.color.error_accent) {
                     loadRow(row)

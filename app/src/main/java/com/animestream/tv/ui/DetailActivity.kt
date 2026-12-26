@@ -210,8 +210,22 @@ class DetailActivity : ComponentActivity() {
 
     private fun spanCount(): Int = (resources.configuration.screenWidthDp / 150).coerceAtLeast(3)
 
-    /** Desktop 1.9.0 detail hero metrics: wide banner, lifted poster and fluid paddings. */
+    /**
+     * Detail graphics use the desktop 1.9.0 proportions on tall windows. TV viewports are
+     * commonly 540/720dp tall, where the full-size hero would push the episode panel below
+     * the viewport; on those screens a compact hero keeps the episode filters and grid
+     * selectable without scrolling the page.
+     */
+    private fun useCompactDetailMetrics(): Boolean {
+        val config = resources.configuration
+        return config.screenHeightDp < 900 || config.screenWidthDp <= 620
+    }
+
     private fun applyDetailMetrics() {
+        if (useCompactDetailMetrics()) {
+            applyCompactDetailMetrics()
+            return
+        }
         val metrics = resources.displayMetrics
         val density = metrics.density
         val widthDp = resources.configuration.screenWidthDp
@@ -299,6 +313,124 @@ class DetailActivity : ComponentActivity() {
             searchLp.width = (135 * density).toInt()
             b.etEpisodeSearch.layoutParams = searchLp
         }
+    }
+
+    private fun applyCompactDetailMetrics() {
+        val density = resources.displayMetrics.density
+        val widthDp = resources.configuration.screenWidthDp
+        val narrow = widthDp <= 620
+        fun dp(value: Number): Int = (value.toFloat() * density).toInt()
+
+        // Hero: shorter banner with the poster lifted over it, like the desktop detail but
+        // sized so the episode panel always stays inside a 540dp-tall TV viewport.
+        b.detailBanner.layoutParams = b.detailBanner.layoutParams.apply { height = dp(112) }
+        val backLp = b.btnDetailBack.layoutParams as android.widget.FrameLayout.LayoutParams
+        backLp.marginStart = dp(if (narrow) 12 else (widthDp * 3f / 100f).coerceIn(16f, 40f))
+        backLp.topMargin = dp(10)
+        b.btnDetailBack.layoutParams = backLp
+        b.btnDetailBack.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+        b.btnDetailBack.setPadding(dp(9), dp(6), dp(12), dp(6))
+
+        val inlinePx = dp(if (narrow) 14 else (widthDp * 4f / 100f).coerceIn(18f, 56f))
+        val headLp = b.detailHead.layoutParams as LinearLayout.LayoutParams
+        headLp.topMargin = -dp(66)
+        b.detailHead.layoutParams = headLp
+        b.detailHead.setPadding(inlinePx, 0, inlinePx, 0)
+
+        val posterW = dp(if (narrow) 70 else 82)
+        b.imgPoster.layoutParams = LinearLayout.LayoutParams(posterW, (posterW * 1.5f).toInt())
+
+        val infoLp = b.detailInfo.layoutParams as LinearLayout.LayoutParams
+        infoLp.marginStart = dp(if (narrow) 10 else 14)
+        b.detailInfo.layoutParams = infoLp
+        b.detailInfo.setPadding(0, 0, 0, dp(1))
+
+        val titleSp = if (narrow) (widthDp * 5.2f / 100f).coerceIn(16f, 21f) else 18f
+        b.tvTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, titleSp)
+        b.tvMeta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        b.tvGenres.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        b.tvPlot.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        b.tvPlot.maxLines = 1
+        (b.tvMeta.layoutParams as LinearLayout.LayoutParams).topMargin = dp(2)
+        (b.tvGenres.layoutParams as LinearLayout.LayoutParams).topMargin = dp(2)
+        (b.tvPlot.layoutParams as LinearLayout.LayoutParams).topMargin = dp(2)
+        val actionsLp = b.detailActions.layoutParams as LinearLayout.LayoutParams
+        actionsLp.topMargin = dp(2)
+        b.detailActions.layoutParams = actionsLp
+
+        b.btnWatch.minHeight = dp(28)
+        b.btnWatch.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+        b.btnWatch.setPadding(dp(14), 0, dp(14), 0)
+        val listLp = b.btnListStatus.layoutParams as LinearLayout.LayoutParams
+        listLp.marginStart = dp(6)
+        b.btnListStatus.layoutParams = listLp
+        b.btnListStatus.minHeight = dp(28)
+        b.btnListStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+        b.btnListStatus.setPadding(dp(11), 0, dp(11), 0)
+
+        val editionsLp = b.detailEditions.layoutParams as LinearLayout.LayoutParams
+        editionsLp.topMargin = dp(4)
+        b.detailEditions.layoutParams = editionsLp
+        b.detailEditions.setPadding(inlinePx, 0, inlinePx, 0)
+        for (chip in listOf(b.chipEditionDub, b.chipEditionSub)) {
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+            chip.setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
+        (b.chipEditionSub.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+
+        val seasonLp = b.seasonSection.layoutParams as LinearLayout.LayoutParams
+        seasonLp.topMargin = dp(2)
+        b.seasonSection.layoutParams = seasonLp
+        b.seasonSection.setPadding(inlinePx, 0, inlinePx, 0)
+        (b.seasonSection.getChildAt(0) as? LinearLayout)?.let { heading ->
+            (heading.getChildAt(0) as? TextView)?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            heading.getChildAt(1)?.setPadding(0, 0, dp(2), 0)
+            for (arrow in listOf(b.btnSeasonPrev, b.btnSeasonNext)) {
+                arrow.layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                    marginEnd = if (arrow === b.btnSeasonPrev) dp(3) else 0
+                }
+                arrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+            }
+        }
+        b.tvSeasonStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9f)
+        (b.seasonSection.getChildAt(1) as? android.widget.HorizontalScrollView)?.let { scroll ->
+            (scroll.layoutParams as LinearLayout.LayoutParams).topMargin = dp(1)
+        }
+
+        val panelLp = b.episodePanelHead.layoutParams as LinearLayout.LayoutParams
+        panelLp.leftMargin = inlinePx
+        panelLp.rightMargin = inlinePx
+        panelLp.topMargin = dp(2)
+        b.episodePanelHead.layoutParams = panelLp
+        val panelInner = b.episodePanelHead.getChildAt(1) as? LinearLayout
+        panelInner?.setPadding(0, dp(2), 0, 0)
+        val panelText = panelInner?.getChildAt(0) as? LinearLayout
+        (panelText?.getChildAt(0) as? TextView)?.setTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP, 8f,
+        )
+        b.tvEpisodesLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+        (b.tvEpisodesLabel.layoutParams as LinearLayout.LayoutParams).topMargin = dp(1)
+        b.tvEpisodeSummary.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9f)
+        val searchLp = b.etEpisodeSearch.layoutParams as LinearLayout.LayoutParams
+        searchLp.width = dp(if (narrow) 100 else 140)
+        searchLp.height = dp(26)
+        searchLp.marginStart = dp(8)
+        b.etEpisodeSearch.layoutParams = searchLp
+        b.etEpisodeSearch.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+
+        val filtersLp = b.episodeFilters.layoutParams as LinearLayout.LayoutParams
+        filtersLp.topMargin = dp(2)
+        filtersLp.bottomMargin = dp(2)
+        b.episodeFilters.layoutParams = filtersLp
+        b.episodeFilters.setPadding(inlinePx, 0, inlinePx, 0)
+        for (chip in listOf(b.chipEpAll, b.chipEpUnwatched, b.chipEpWatched)) {
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+            chip.setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
+        (b.chipEpUnwatched.layoutParams as LinearLayout.LayoutParams).marginStart = dp(5)
+        (b.chipEpWatched.layoutParams as LinearLayout.LayoutParams).marginStart = dp(5)
+
+        b.rvEpisodes.setPadding(inlinePx, dp(1), inlinePx, dp(4))
     }
 
     private fun bindHeader() {
@@ -428,13 +560,18 @@ class DetailActivity : ComponentActivity() {
         b.tvSeasonStatus.text = ""
         b.seasonTrack.removeAllViews()
         val density = resources.displayMetrics.density
+        val compact = useCompactDetailMetrics()
         for ((index, season) in seasonRecords.withIndex()) {
             val label = if (season.current) "Stai guardando" else "Stagione ${index + 1}"
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = ContextCompat.getDrawable(this@DetailActivity, R.drawable.bg_season_card)
                 isSelected = season.current
-                setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
+                if (compact) {
+                    setPadding((8 * density).toInt(), (3 * density).toInt(), (8 * density).toInt(), (3 * density).toInt())
+                } else {
+                    setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
+                }
                 contentDescription = "$label · ${season.title}" +
                     if (season.year > 0) " · ${season.year}" else ""
                 if (!season.current) {
@@ -449,7 +586,7 @@ class DetailActivity : ComponentActivity() {
             }
             val labelView = TextView(this).apply {
                 text = label.uppercase(Locale.ITALIAN)
-                textSize = 9f
+                textSize = if (compact) 8f else 9f
                 setTextColor(0xFFFF829C.toInt())
                 setTypeface(typeface, Typeface.BOLD)
                 letterSpacing = 0.06f
@@ -457,7 +594,7 @@ class DetailActivity : ComponentActivity() {
             }
             val titleView = TextView(this).apply {
                 text = season.title
-                textSize = 12f
+                textSize = if (compact) 10f else 12f
                 setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.text))
                 setTypeface(typeface, Typeface.BOLD)
                 maxLines = 1
@@ -468,15 +605,15 @@ class DetailActivity : ComponentActivity() {
             if (season.year > 0) {
                 val yearView = TextView(this).apply {
                     text = season.year.toString()
-                    textSize = 10f
+                    textSize = if (compact) 8.5f else 10f
                     setTextColor(ContextCompat.getColor(this@DetailActivity, R.color.muted))
                 }
                 card.addView(yearView)
             }
             val lp = LinearLayout.LayoutParams(
-                (200 * density).toInt(),
+                ((if (compact) 140 else 200) * density).toInt(),
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = (8 * density).toInt() }
+            ).apply { marginEnd = ((if (compact) 6 else 8) * density).toInt() }
             b.seasonTrack.addView(card, lp)
         }
     }

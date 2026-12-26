@@ -1,6 +1,5 @@
 package com.animestream.tv.ui
 
-import android.content.Context
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
@@ -8,7 +7,6 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
@@ -338,11 +336,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
             if (b.etQuery.text.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun hideKeyboard() {
-        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(b.etQuery.windowToken, 0)
-    }
-
     private fun setStatusAction(action: (() -> Unit)?) {
         retryAction = action
         b.tvStatus.isFocusable = action != null
@@ -421,7 +414,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
 
     private fun doSearch() {
         b.etQuery.removeCallbacks(searchDelayRunnable)
-        hideKeyboard()
         val query = b.etQuery.text?.toString()?.trim().orEmpty()
         val token = ++searchToken
         currentQuery = query
