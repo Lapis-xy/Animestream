@@ -32,9 +32,11 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Full-bleed Home matching desktop 1.9.0: cinematic hero with genres, list toggle,
- * arrows and clickable dots; continue watching carousel; curated rows with skeleton,
- * empty/error states and scroll arrows.
+ * Fire TV-focused Home: cinematic hero with genres and list toggle (D-pad Left/Right flips
+ * the slides, the dots are a non-interactive page indicator), continue watching carousel
+ * and curated rows. Horizontal carousels follow D-pad focus natively, so the on-screen
+ * arrows and remove-mode chips of the desktop layout are intentionally omitted; removal
+ * stays available with a long press of OK (or the remote Menu/Delete key) on a card.
  */
 class HomeScreen(private val activity: MainActivity) : Screen {
 
@@ -94,8 +96,6 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         applyHeroMetrics()
         b.btnHeroWatch.tvFocus(1.06f, false)
         b.btnHeroAddToList.tvFocus(1.05f, false)
-        b.btnHeroPrev.tvFocus(1.05f, false)
-        b.btnHeroNext.tvFocus(1.05f, false)
         b.btnHeroWatch.setOnClickListener {
             heroItems.getOrNull(heroIndex)?.let { openDetail(activity, it) }
         }
@@ -121,22 +121,10 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             if (hasFocus) stopHeroTimer() else scheduleHeroTimer()
         }
         b.btnHeroAddToList.setOnClickListener { addHeroToList() }
-        b.btnHeroPrev.setOnClickListener { moveHero(-1) }
-        b.btnHeroNext.setOnClickListener { moveHero(1) }
 
         b.rvContinue.layoutManager = LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false)
         b.rvContinue.adapter = continueAdapter
         b.rvContinue.itemAnimator = null
-        attachCarouselArrows(b.rvContinue, b.btnContinuePrev, b.btnContinueNext)
-        b.btnHomeRemoveMode.tvFocus(1.05f, false)
-        b.btnHomeRemoveMode.setOnClickListener {
-            if (continueAdapter.itemCountNow() == 0) {
-                continueAdapter.removeMode = false
-            } else {
-                continueAdapter.removeMode = !continueAdapter.removeMode
-            }
-            refreshContinue()
-        }
 
         addRow("Aggiornati di recente", cacheKey = "home:latest") {
             AnimeUnityApi.archive(sortBy = "latest").items
@@ -154,41 +142,64 @@ class HomeScreen(private val activity: MainActivity) : Screen {
 
     // ------------------------------------------------------------------ // ROWS
 
-    /** Desktop 1.9.0 hero: min(520px, 58vh) with a 410px floor; 500px on narrow windows. */
+    /**
+     * Desktop hero is min(520px, 58vh) with a 410px floor. Short TV viewports (Fire TV is
+     * commonly 540dp tall) cannot afford that floor without pushing every row off screen,
+     * so they get a compact 300dp floor with tighter type and a 2-line synopsis.
+     */
     private fun heroHeightPx(): Int {
         val metrics = activity.resources.displayMetrics
-        val widthDp = activity.resources.configuration.screenWidthDp
-        return if (widthDp <= 620) {
+        val config = activity.resources.configuration
+        val widthDp = config.screenWidthDp
+        val shortTv = config.screenHeightDp < 700
+        return if (widthDp <= 620 && !shortTv) {
             (500 * metrics.density).toInt()
         } else {
+            val floorDp = if (shortTv) 300f else 410f
             minOf((520 * metrics.density).toInt(), (metrics.heightPixels * 0.58f).toInt())
-                .coerceAtLeast((410 * metrics.density).toInt())
+                .coerceAtLeast((floorDp * metrics.density).toInt())
         }
     }
 
     private fun applyHeroMetrics() {
         val metrics = activity.resources.displayMetrics
         val density = metrics.density
-        val widthDp = activity.resources.configuration.screenWidthDp
+        val config = activity.resources.configuration
+        val widthDp = config.screenWidthDp
         val narrow = widthDp <= 620
+        val shortTv = config.screenHeightDp < 700
+        val compact = narrow || shortTv
         b.heroFrame.layoutParams = b.heroFrame.layoutParams.apply { height = heroHeightPx() }
         val horizontal = (if (narrow) 20f else (widthDp * 0.05f).coerceIn(24f, 76f)) * density
         b.heroContent.setPadding(
             horizontal.toInt(),
             b.heroContent.paddingTop,
             horizontal.toInt(),
-            (42 * density).toInt(),
+            ((if (shortTv) 20 else 42) * density).toInt(),
         )
-        val titleSp = if (narrow) {
-            (widthDp * 0.08f).coerceIn(27f, 38f)
-        } else {
-            (widthDp * 4f / 100f).coerceIn(30f, 54f)
+        val titleSp = when {
+            narrow -> (widthDp * 0.08f).coerceIn(27f, 38f)
+            shortTv -> (widthDp * 3.2f / 100f).coerceIn(26f, 38f)
+            else -> (widthDp * 4f / 100f).coerceIn(30f, 54f)
         }
         b.tvHeroTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp)
-        b.tvHeroPlot.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (narrow) 12f else 14f)
+        b.tvHeroTitle.maxLines = 2
+        b.tvHeroPlot.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 12f else 14f)
+        b.tvHeroPlot.maxLines = if (shortTv) 2 else 3
+        val genresLp = b.heroGenresContainer.layoutParams as LinearLayout.LayoutParams
+        genresLp.topMargin = ((if (shortTv) 6 else 10) * density).toInt()
+        b.heroGenresContainer.layoutParams = genresLp
+        val plotLp = b.tvHeroPlot.layoutParams as LinearLayout.LayoutParams
+        plotLp.topMargin = ((if (shortTv) 5 else 9) * density).toInt()
+        // With the desktop arrows gone, the compact TV hero can use the freed right edge.
+        plotLp.marginEnd = ((if (shortTv) 160 else 300) * density).toInt()
+        b.tvHeroPlot.layoutParams = plotLp
+        val titleLp = b.tvHeroTitle.layoutParams as LinearLayout.LayoutParams
+        titleLp.marginEnd = ((if (shortTv) 0 else 260) * density).toInt()
+        b.tvHeroTitle.layoutParams = titleLp
         val dotsLp = b.heroDotsContainer.layoutParams as android.widget.FrameLayout.LayoutParams
         dotsLp.marginEnd = ((if (narrow) 20 else 36) * density).toInt()
-        dotsLp.bottomMargin = ((if (narrow) 19 else 34) * density).toInt()
+        dotsLp.bottomMargin = ((if (shortTv) 14 else if (narrow) 19 else 34) * density).toInt()
         b.heroDotsContainer.layoutParams = dotsLp
     }
 
@@ -215,61 +226,13 @@ class HomeScreen(private val activity: MainActivity) : Screen {
             rowBinding.tvRowTitle.setCompoundDrawablesRelative(dot, null, null, null)
             rowBinding.tvRowTitle.compoundDrawablePadding = (9 * density).toInt()
         }
-        rowBinding.btnRowPrev.tvFocus(1.05f, false)
-        rowBinding.btnRowNext.tvFocus(1.05f, false)
         val adapter = AnimeCardAdapter(isGrid = false) { openDetail(activity, it) }
         rowBinding.rvRow.layoutManager = LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false)
         rowBinding.rvRow.adapter = adapter
         rowBinding.rvRow.itemAnimator = null
         b.rowsContainer.addView(rowBinding.root)
         val row = Row(rowBinding, adapter, cacheKey, loader, isTrending)
-        attachCarouselArrows(rowBinding.rvRow, rowBinding.btnRowPrev, rowBinding.btnRowNext)
         rows.add(row)
-    }
-
-    private fun attachCarouselArrows(
-        rv: RecyclerView,
-        prev: TextView,
-        next: TextView,
-    ) {
-        val scrollDir = { direction: Int ->
-            val density = activity.resources.displayMetrics.density
-            val step = maxOf(rv.width * 0.8f, 320f * density).toInt()
-            rv.smoothScrollBy(direction * step, 0)
-        }
-        prev.setOnClickListener { scrollDir(-1) }
-        next.setOnClickListener { scrollDir(1) }
-        rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                updateCarouselArrows(recyclerView, prev, next)
-            }
-        })
-        rv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateCarouselArrows(rv, prev, next)
-        }
-    }
-
-    private fun updateCarouselArrows(rv: RecyclerView, prev: TextView, next: TextView) {
-        if (rv.layoutManager !is LinearLayoutManager) return
-        val canLeft = rv.canScrollHorizontally(-1)
-        val canRight = rv.canScrollHorizontally(1)
-        val overflow = canLeft || canRight
-        if (!overflow) {
-            prev.visibility = View.GONE
-            next.visibility = View.GONE
-            return
-        }
-        prev.visibility = View.VISIBLE
-        next.visibility = View.VISIBLE
-        applyArrowState(prev, canLeft)
-        applyArrowState(next, canRight)
-    }
-
-    private fun applyArrowState(arrow: TextView, enabled: Boolean) {
-        arrow.isEnabled = enabled
-        arrow.isClickable = enabled
-        arrow.isFocusable = enabled
-        arrow.alpha = if (enabled) 1f else 0.35f
     }
 
     private fun loadRow(row: Row) {
@@ -344,7 +307,6 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         row.binding.tvRowEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         row.binding.rvRow.post {
             row.binding.rvRow.scrollToPosition(0)
-            updateCarouselArrows(row.binding.rvRow, row.binding.btnRowPrev, row.binding.btnRowNext)
         }
     }
 
@@ -538,18 +500,15 @@ class HomeScreen(private val activity: MainActivity) : Screen {
         val density = activity.resources.displayMetrics.density
         for (i in heroItems.indices) {
             val active = i == heroIndex
+            // Pure page indicator: the TV remote already flips slides with Left/Right on
+            // the hero CTA, so these dots never steal focus or add extra D-pad stops.
             val dot = TextView(activity).apply {
                 setBackgroundResource(
                     if (active) R.drawable.bg_hero_dot_active else R.drawable.bg_hero_dot_inactive
                 )
-                isClickable = true
-                isFocusable = true
-                contentDescription = "Vai al titolo ${i + 1}"
-                setOnClickListener {
-                    heroIndex = i
-                    showHero()
-                    scheduleHeroTimer()
-                }
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             val w = ((if (active) 26 else 8) * density).toInt()
             val h = (8 * density).toInt()
@@ -583,16 +542,12 @@ class HomeScreen(private val activity: MainActivity) : Screen {
 
     private fun refreshContinue() {
         val entries = WatchStore.continueEntries()
-        if (entries.isEmpty()) continueAdapter.removeMode = false
         val focused = b.rvContinue.findFocus()
         val focusedId = focused?.tag as? Long
         val hadFocus = focused != null
-        b.btnHomeRemoveMode.isSelected = continueAdapter.removeMode
-        b.btnHomeRemoveMode.text = if (continueAdapter.removeMode) "Fine" else "Rimuovi"
         continueAdapter.submit(entries)
         b.rowContinue.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
         b.rvContinue.post {
-            updateCarouselArrows(b.rvContinue, b.btnContinuePrev, b.btnContinueNext)
             if (hadFocus && view.visibility == View.VISIBLE) {
                 val restored = if (focusedId != null) {
                     val pos = continueAdapter.findPosition(focusedId)

@@ -42,34 +42,12 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
-    <LinearLayout
+    <!-- Fire TV: horizontal rows are scrolled by D-pad focus, so no arrow buttons. -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
         android:paddingLeft="24dp"
         android:paddingRight="24dp">
-
-        <TextView
-            android:id="@+id/btnRowPrev"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_row_arrow"
-            android:clickable="true"
-            android:contentDescription="Scorri a sinistra"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="‹"
-            android:textColor="@color/text"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-
-        <FrameLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1">
 
             <LinearLayout
                 android:id="@+id/skeletonRow"
@@ -113,31 +91,14 @@
                     android:background="@drawable/bg_skeleton" />
             </LinearLayout>
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:clipChildren="false"
-                android:clipToPadding="false"
-                android:paddingLeft="8dp"
-                android:paddingRight="8dp"
-                android:paddingBottom="6dp" />
-        </FrameLayout>
-
-        <TextView
-            android:id="@+id/btnRowNext"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_row_arrow"
-            android:clickable="true"
-            android:contentDescription="Scorri a destra"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="›"
-            android:textColor="@color/text"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
-    </LinearLayout>
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="6dp" />
+    </FrameLayout>
 </LinearLayout>

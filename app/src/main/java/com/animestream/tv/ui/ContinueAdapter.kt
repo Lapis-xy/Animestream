@@ -5,7 +5,6 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.animestream.tv.R
@@ -17,10 +16,9 @@ import com.animestream.tv.util.tvFocus
 
 /**
  * Modern "Continua a guardare" card showing time elapsed / total and remaining time
- * instead of percentage. Supports easy removal via:
- *  - dedicated remove mode (pressing OK on a card removes it immediately),
- *  - touch/mouse tap on the top-right "✕" button,
- *  - long-press OK or remote Menu/Delete key (opens a quick options dialog).
+ * instead of percentage. Fire TV removal uses the remote only: long-press OK (or the
+ * Menu/Delete key) on the focused card opens the quick options dialog. The desktop
+ * remove-mode toggle and the touch-only "✕" button are intentionally not shown.
  */
 class ContinueAdapter(
     private val gridMode: Boolean,
@@ -29,14 +27,6 @@ class ContinueAdapter(
 ) : RecyclerView.Adapter<ContinueAdapter.VH>() {
 
     private val items = ArrayList<ContinueEntry>()
-    var removeMode: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                // Rebind visible cells without a full notifyDataSetChanged.
-                notifyItemRangeChanged(0, items.size)
-            }
-        }
 
     /** Replaces the list with DiffUtil notifications, preserving focus on the row. */
     fun submit(list: List<ContinueEntry>) {
@@ -94,13 +84,6 @@ class ContinueAdapter(
         val density = ctx.resources.displayMetrics.density
 
         b.root.tag = entry.episodeId
-        b.root.setBackgroundResource(if (removeMode) R.drawable.bg_continue_remove else R.drawable.bg_continue)
-        val removeLabel = if (removeMode) "Rimuovi episodio" else "Rimuovi dai progressi"
-        b.btnRemoveCard.text = if (removeMode) "✕  Rimuovi" else "✕"
-        b.btnRemoveCard.contentDescription = removeLabel
-        b.btnRemoveCard.setTextColor(
-            ContextCompat.getColor(ctx, if (removeMode) R.color.danger else R.color.text_soft)
-        )
 
         b.tvEpBadge.text = if (entry.episodeNumber.isNotBlank()) "EP ${entry.episodeNumber}" else "EP"
         val lang = Format.langLabel(entry.language)
@@ -128,10 +111,7 @@ class ContinueAdapter(
 
         ImageLoader.load(b.imgPoster, entry.posterUrl, (76 * density).toInt(), (108 * density).toInt())
 
-        b.btnRemoveCard.setOnClickListener { onRemove(entry) }
-        b.root.setOnClickListener {
-            if (removeMode) onRemove(entry) else onClick(entry)
-        }
+        b.root.setOnClickListener { onClick(entry) }
         b.root.setOnLongClickListener {
             showCardMenu(ctx, entry)
             true

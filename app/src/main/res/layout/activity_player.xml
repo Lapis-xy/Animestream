@@ -174,27 +174,14 @@
                 android:layout_height="1dp"
                 android:layout_weight="1" />
 
-            <TextView
-                android:id="@+id/btnRewind"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:background="@drawable/bg_vlc_icon_btn"
-                android:clickable="true"
-                android:focusable="true"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
-                android:text="« -10s"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
-
+            <!-- Fire TV: seek/volume live on the remote (D-pad Left/Right, hardware volume keys),
+                 so the overlay keeps only Play/Pausa, next episode, skip intro and quality. -->
             <ImageView
                 android:id="@+id/btnPlayPause"
                 android:layout_width="54dp"
                 android:layout_height="54dp"
                 android:layout_marginLeft="16dp"
-                android:layout_marginRight="16dp"
+                android:layout_marginRight="8dp"
                 android:background="@drawable/bg_vlc_play_btn"
                 android:clickable="true"
                 android:contentDescription="Play/Pausa"
@@ -203,26 +190,11 @@
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_pause" />
 
-            <TextView
-                android:id="@+id/btnForward"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:background="@drawable/bg_vlc_icon_btn"
-                android:clickable="true"
-                android:focusable="true"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
-                android:text="+10s »"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
-
             <ImageView
                 android:id="@+id/btnNextEpisode"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_vlc_icon_btn"
                 android:clickable="true"
                 android:contentDescription="Episodio successivo"
@@ -230,50 +202,6 @@
                 android:padding="9dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_skip_next" />
-
-            <!-- Volume controls: mute, down, up (up to 150% with volume boost) -->
-            <ImageView
-                android:id="@+id/btnMute"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_vlc_icon_btn"
-                android:clickable="true"
-                android:contentDescription="Disattiva audio"
-                android:focusable="true"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_volume_on" />
-
-            <TextView
-                android:id="@+id/btnVolumeDown"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="4dp"
-                android:background="@drawable/bg_vlc_icon_btn"
-                android:clickable="true"
-                android:contentDescription="Abbassa volume"
-                android:focusable="true"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:text="−"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp" />
-
-            <TextView
-                android:id="@+id/btnVolumeUp"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="4dp"
-                android:background="@drawable/bg_vlc_icon_btn"
-                android:clickable="true"
-                android:contentDescription="Alza volume"
-                android:focusable="true"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="center"
-                android:text="+"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp" />
 
             <Space
                 android:layout_width="0dp"

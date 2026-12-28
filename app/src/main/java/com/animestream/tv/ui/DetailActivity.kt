@@ -45,9 +45,11 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Anime page matching desktop 1.9.0: explicit Indietro button, banner only when present,
- * edition chips derived from the episode video languages, the `La saga` season strip,
- * episode search/filter/summary, and the episode grid with availability states.
+ * Anime page matching desktop 1.9.0: banner only when present, edition chips derived from
+ * the episode video languages, the `La saga` season strip, episode search/filter/summary,
+ * and the episode grid with availability states. Fire TV uses the hardware Back key and
+ * scrolls the season strip with D-pad focus, so no on-screen back/season-arrow buttons are
+ * shown (they would only add redundant stops to the remote navigation).
  *
  * Episodes are cached on disk: cached blocks render immediately (stale-while-revalidate),
  * only the first page is checked in background, and further blocks are fetched lazily
@@ -122,26 +124,20 @@ class DetailActivity : ComponentActivity() {
             }
         })
 
-        b.btnDetailBack.tvFocus(1.05f, false)
         b.btnWatch.tvFocus(1.05f, false)
         b.btnListStatus.tvFocus(1.05f, false)
         b.chipEditionDub.tvFocus(1.05f, false)
         b.chipEditionSub.tvFocus(1.05f, false)
         b.btnRetry.tvFocus(1.05f, false)
-        b.btnSeasonPrev.tvFocus(1.05f, false)
-        b.btnSeasonNext.tvFocus(1.05f, false)
         b.chipEpAll.tvFocus(1.05f, false)
         b.chipEpUnwatched.tvFocus(1.05f, false)
         b.chipEpWatched.tvFocus(1.05f, false)
 
-        b.btnDetailBack.setOnClickListener { finish() }
         b.btnWatch.setOnClickListener { startWatching() }
         b.btnListStatus.setOnClickListener { openListStatusDialog() }
         b.chipEditionDub.setOnClickListener { selectEdition("ita") }
         b.chipEditionSub.setOnClickListener { selectEdition(editionOptions.firstOrNull { it != "ita" }) }
         b.btnRetry.setOnClickListener { retryAction?.invoke() }
-        b.btnSeasonPrev.setOnClickListener { scrollSeasons(-1) }
-        b.btnSeasonNext.setOnClickListener { scrollSeasons(1) }
         b.chipEpAll.setOnClickListener { setEpisodeFilter(EpisodeFilter.ALL) }
         b.chipEpWatched.setOnClickListener { setEpisodeFilter(EpisodeFilter.WATCHED) }
         b.chipEpUnwatched.setOnClickListener { setEpisodeFilter(EpisodeFilter.UNWATCHED) }
@@ -239,12 +235,6 @@ class DetailActivity : ComponentActivity() {
         }
         b.detailBanner.layoutParams = b.detailBanner.layoutParams.apply { height = bannerHeight }
 
-        val backStart = (if (narrow) 16f else (widthDp * 4f / 100f).coerceIn(20f, 56f)) * density
-        val backLp = b.btnDetailBack.layoutParams as android.widget.FrameLayout.LayoutParams
-        backLp.marginStart = backStart.toInt()
-        backLp.topMargin = ((if (narrow) 16 else 22) * density).toInt()
-        b.btnDetailBack.layoutParams = backLp
-
         val overlap = if (narrow) {
             (-92 * density).toInt()
         } else {
@@ -324,12 +314,6 @@ class DetailActivity : ComponentActivity() {
         // Hero: shorter banner with the poster lifted over it, like the desktop detail but
         // sized so the episode panel always stays inside a 540dp-tall TV viewport.
         b.detailBanner.layoutParams = b.detailBanner.layoutParams.apply { height = dp(112) }
-        val backLp = b.btnDetailBack.layoutParams as android.widget.FrameLayout.LayoutParams
-        backLp.marginStart = dp(if (narrow) 12 else (widthDp * 3f / 100f).coerceIn(16f, 40f))
-        backLp.topMargin = dp(10)
-        b.btnDetailBack.layoutParams = backLp
-        b.btnDetailBack.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
-        b.btnDetailBack.setPadding(dp(9), dp(6), dp(12), dp(6))
 
         val inlinePx = dp(if (narrow) 14 else (widthDp * 4f / 100f).coerceIn(18f, 56f))
         val headLp = b.detailHead.layoutParams as LinearLayout.LayoutParams
@@ -385,12 +369,6 @@ class DetailActivity : ComponentActivity() {
         (b.seasonSection.getChildAt(0) as? LinearLayout)?.let { heading ->
             (heading.getChildAt(0) as? TextView)?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
             heading.getChildAt(1)?.setPadding(0, 0, dp(2), 0)
-            for (arrow in listOf(b.btnSeasonPrev, b.btnSeasonNext)) {
-                arrow.layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                    marginEnd = if (arrow === b.btnSeasonPrev) dp(3) else 0
-                }
-                arrow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-            }
         }
         b.tvSeasonStatus.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 9f)
         (b.seasonSection.getChildAt(1) as? android.widget.HorizontalScrollView)?.let { scroll ->
@@ -616,11 +594,6 @@ class DetailActivity : ComponentActivity() {
             ).apply { marginEnd = ((if (compact) 6 else 8) * density).toInt() }
             b.seasonTrack.addView(card, lp)
         }
-    }
-
-    private fun scrollSeasons(direction: Int) {
-        val step = maxOf(b.seasonScroll.width * 0.75f, 240f * resources.displayMetrics.density).toInt()
-        b.seasonScroll.smoothScrollBy(direction * step, 0)
     }
 
     private fun openSeason(season: SeasonEntry) {

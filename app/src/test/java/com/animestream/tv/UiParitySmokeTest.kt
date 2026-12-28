@@ -60,13 +60,11 @@ class UiParitySmokeTest {
     )
 
     @Test
-    fun detailLayoutHasBackButtonEpisodeSearchAndFilters() {
+    fun detailLayoutHasEpisodeSearchFiltersAndHardwareBack() {
         val intent = Intent(RuntimeEnvironment.getApplication(), DetailActivity::class.java)
             .putExtra(DetailActivity.EXTRA_RECORD, record(10, "Senza banner").toJson())
         val activity = Robolectric.buildActivity(DetailActivity::class.java, intent).setup().get()
 
-        val back = activity.findViewById<View>(R.id.btnDetailBack)
-        assertNotNull(back)
         val banner = activity.findViewById<View>(R.id.imgBanner)
         assertEquals(View.GONE, banner.visibility)
         assertNotNull(activity.findViewById<View>(R.id.etEpisodeSearch))
@@ -75,7 +73,8 @@ class UiParitySmokeTest {
         assertEquals("Tutti", activity.findViewById<TextView>(R.id.chipEpAll).text.toString())
         assertTrue(activity.findViewById<View>(R.id.chipEpAll).isSelected)
 
-        back.performClick()
+        // Fire TV uses the hardware Back key: no on-screen back chip steals a D-pad stop.
+        activity.onBackPressedDispatcher.onBackPressed()
         assertTrue(activity.isFinishing)
     }
 
@@ -121,7 +120,9 @@ class UiParitySmokeTest {
             activity.findViewById<TextView>(R.id.tvContinueCount).text.toString(),
         )
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.continueSubheadingRow).visibility)
-        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.btnListRemoveMode).visibility)
+        val statCard = activity.findViewById<View>(R.id.statCardContinue)
+        assertFalse(statCard.isFocusable)
+        assertFalse(statCard.isClickable)
 
         activity.findViewById<View>(R.id.tabPlan).performClick()
         assertEquals(

@@ -29,27 +29,7 @@
             android:layout_height="match_parent"
             android:background="@drawable/gradient_hero_detail" />
 
-        <TextView
-            android:id="@+id/btnDetailBack"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
-            android:layout_marginStart="28dp"
-            android:layout_marginTop="22dp"
-            android:background="@drawable/bg_detail_back"
-            android:clickable="true"
-            android:contentDescription="Torna indietro"
-            android:focusable="true"
-            android:fontFamily="sans-serif-medium"
-            android:gravity="center_vertical"
-            android:paddingLeft="11dp"
-            android:paddingTop="9dp"
-            android:paddingRight="16dp"
-            android:paddingBottom="9dp"
-            android:text="‹  Indietro"
-            android:textColor="#F1F5F9"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+        <!-- Fire TV: the remote's hardware Back key returns, so no on-screen Indietro chip. -->
     </FrameLayout>
 
     <!-- Poster and metadata lifted over the lower part of the banner. -->
@@ -259,35 +239,8 @@
                 android:maxLines="1"
                 android:textColor="@color/muted"
                 android:textSize="10sp" />
-
-            <TextView
-                android:id="@+id/btnSeasonPrev"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_marginEnd="4dp"
-                android:background="@drawable/bg_row_arrow"
-                android:clickable="true"
-                android:contentDescription="Stagioni precedenti"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="‹"
-                android:textColor="@color/text"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnSeasonNext"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:background="@drawable/bg_row_arrow"
-                android:clickable="true"
-                android:contentDescription="Stagioni successive"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="›"
-                android:textColor="@color/text"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+            <!-- Fire TV: the season cards are focusable, so D-pad focus scrolls the strip
+                 automatically; no arrow buttons are needed. -->
         </LinearLayout>
 
         <HorizontalScrollView

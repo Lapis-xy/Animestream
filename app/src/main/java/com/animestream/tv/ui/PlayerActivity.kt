@@ -67,9 +67,10 @@ import kotlin.math.min
  * VLC-inspired pure streaming player for Fire TV, ported from the 1.9.0 desktop client.
  *
  * - Controls auto-hide reliably while playing, stay visible while paused or scrubbing.
- * - Bottom bar includes VLC orange seekbar, -10s / Play-Pause / +10s, Next Episode, Skip Intro
- *   (+85s), volume mute / down / up (up to 150% when "Boost volume" is enabled in Settings),
- *   and a gear button to switch stream quality in-place without leaving the video.
+ * - Bottom bar keeps only the Fire TV actions that are not already on the remote: orange
+ *   seekbar, Skip Intro (+85s), Play-Pause, Next Episode and a gear button to switch stream
+ *   quality in-place without leaving the video. Seeking, volume (plus the optional 150%
+ *   "Boost" from Settings) and play/pause all live on the Fire TV remote.
  * - Ending shortcuts from AniSkip mark the episode watched at the start of the ending and show
  *   the orange next-episode prompt there (hidden again when rewinding before the ending); movies
  *   are marked watched in their final 15 seconds. Auto-play starts a 5 second countdown at the
@@ -133,10 +134,8 @@ class PlayerActivity : ComponentActivity() {
     private var seekRecoveryTargetMs: Long? = null
     private var seekRecoveryAttempts = 0
 
-    // Volume: 0..1 directly on ExoPlayer, >1 through a LoudnessEnhancer up to 150%.
-    private var volumeLevel = 1.0f
-    private var lastAudibleVolume = 1.0f
-    private var muted = false
+    // Volume: Fire TV remotes handle audio levels in hardware. When "Boost 150%" is enabled
+    // in Settings the gain is applied through a LoudnessEnhancer (no on-screen volume keys).
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessSessionId = Int.MIN_VALUE
     private var audioGainError: String? = null
@@ -289,7 +288,6 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 applyVolumeLevel()
-                updateVolumeControl()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -316,10 +314,7 @@ class PlayerActivity : ComponentActivity() {
 
         // Start with focus on root so Android doesn't pin focus on a bottom-bar button.
         b.playerRoot.requestFocus()
-        volumeLevel = volumeLevel.coerceAtMost(maxVolume())
-        lastAudibleVolume = lastAudibleVolume.coerceIn(0f, maxVolume())
         applyVolumeLevel()
-        updateVolumeControl()
         exo.setMediaSource(createMediaSource(req.url))
         exo.prepare()
         exo.playWhenReady = true
@@ -379,35 +374,17 @@ class PlayerActivity : ComponentActivity() {
             }
         }
 
+        // Fire TV UX: the overlay only keeps actions that are not already mapped to the
+        // remote (D-pad Left/Right seek, hardware volume, OK play/pause, Back).
         b.btnSkipIntro.setOnClickListener {
             skipIntro()
             scheduleHideOverlay(AUTO_HIDE_MS)
         }
-        b.btnRewind.setOnClickListener {
-            seekBy(-SEEK_STEP_MS)
-            scheduleHideOverlay(CONTROL_HIDE_MS)
-        }
         b.btnPlayPause.setOnClickListener {
             togglePlay()
         }
-        b.btnForward.setOnClickListener {
-            seekBy(SEEK_STEP_MS)
-            scheduleHideOverlay(CONTROL_HIDE_MS)
-        }
         b.btnNextEpisode.setOnClickListener {
             jumpToNextEpisode()
-        }
-        b.btnMute.setOnClickListener {
-            toggleMute()
-            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
-        }
-        b.btnVolumeDown.setOnClickListener {
-            changeVolume(-VOLUME_STEP)
-            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
-        }
-        b.btnVolumeUp.setOnClickListener {
-            changeVolume(VOLUME_STEP)
-            if (overlayVisible) scheduleHideOverlay(CONTROL_HIDE_MS)
         }
         b.btnQuality.setOnClickListener {
             openQualityPicker()
@@ -420,13 +397,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun controlViews(): List<View> = listOf(
         b.btnSkipIntro,
-        b.btnRewind,
         b.btnPlayPause,
-        b.btnForward,
         b.btnNextEpisode,
-        b.btnMute,
-        b.btnVolumeDown,
-        b.btnVolumeUp,
         b.btnQuality,
     )
 
@@ -527,8 +499,6 @@ class PlayerActivity : ComponentActivity() {
 
     private fun isVolumeBoostEnabled(): Boolean = WatchStore.volumeBoostEnabled()
 
-    private fun maxVolume(): Float = if (isVolumeBoostEnabled()) MAX_VOLUME else 1f
-
     private fun errorText(e: Throwable?): String? =
         e?.let { it.localizedMessage?.takeIf { msg -> msg.isNotBlank() } ?: it.message?.takeIf { msg -> msg.isNotBlank() } }
 
@@ -566,16 +536,16 @@ class PlayerActivity : ComponentActivity() {
         loudnessSessionId = Int.MIN_VALUE
     }
 
+    /**
+     * Base playback stays at 1.0 so the Fire TV remote volume keys remain in control.
+     * "Boost 150%" from Settings applies +150% software gain through LoudnessEnhancer.
+     */
     private fun applyVolumeLevel() {
         val exo = player ?: return
-        val max = maxVolume()
-        if (volumeLevel > max) volumeLevel = max
-        if (lastAudibleVolume > max) lastAudibleVolume = max
-        val effective = if (muted) 0f else min(volumeLevel, max)
-        if (effective > 1.0f) {
+        if (isVolumeBoostEnabled()) {
             if (ensureLoudnessEnhancer()) {
                 exo.volume = 1f
-                val gainMb = (2000.0 * log10(effective.toDouble())).toInt()
+                val gainMb = (2000.0 * log10(MAX_VOLUME.toDouble())).toInt()
                 try {
                     loudnessEnhancer?.setTargetGain(gainMb)
                     loudnessEnhancer?.enabled = true
@@ -595,49 +565,8 @@ class PlayerActivity : ComponentActivity() {
                 loudnessEnhancer?.enabled = false
             } catch (_: Throwable) {
             }
-            exo.volume = effective.coerceIn(0f, 1f)
+            exo.volume = 1f
         }
-    }
-
-    private fun changeVolume(delta: Float) {
-        val requested = (volumeLevel + delta).coerceIn(0f, maxVolume())
-        if (requested > 1.0f && !ensureLoudnessEnhancer()) {
-            Toast.makeText(
-                this,
-                "Volume oltre il 100% non disponibile: ${audioGainError ?: "errore audio"}",
-                Toast.LENGTH_SHORT,
-            ).show()
-            updateVolumeControl()
-            return
-        }
-        volumeLevel = min(maxVolume(), requested)
-        muted = volumeLevel <= 0f
-        if (volumeLevel > 0f) lastAudibleVolume = volumeLevel
-        applyVolumeLevel()
-        updateVolumeControl()
-        pulse("Volume ${Math.round(volumeLevel * 100)}%")
-    }
-
-    private fun toggleMute() {
-        if (muted || volumeLevel <= 0f) {
-            if (volumeLevel <= 0f) {
-                volumeLevel = min(if (lastAudibleVolume > 0f) lastAudibleVolume else 1f, maxVolume())
-            }
-            muted = false
-        } else {
-            lastAudibleVolume = volumeLevel
-            muted = true
-        }
-        applyVolumeLevel()
-        updateVolumeControl()
-        pulse(if (muted) "Volume 0%" else "Volume ${Math.round(volumeLevel * 100)}%")
-    }
-
-    private fun updateVolumeControl() {
-        val silent = muted || volumeLevel <= 0f
-        b.btnMute.setImageResource(if (silent) R.drawable.ic_volume_off else R.drawable.ic_volume_on)
-        b.btnMute.contentDescription = if (silent) "Attiva audio" else "Disattiva audio"
-        b.btnMute.isSelected = !silent
     }
 
     // ------------------------------------------------------------------ // QUALITY PICKER
@@ -1134,7 +1063,6 @@ class PlayerActivity : ComponentActivity() {
         exo.seekTo(0L)
         exo.playWhenReady = true
         applyVolumeLevel()
-        updateVolumeControl()
         showOverlay(AUTO_HIDE_MS)
     }
 
@@ -2090,7 +2018,6 @@ class PlayerActivity : ComponentActivity() {
         const val STREAM_STABLE_RESET_MS = 30_000L
         const val STREAM_STABLE_STEP_MS = 5_000L
         const val MAX_VOLUME = 1.5f
-        const val VOLUME_STEP = 0.05f
         const val DISABLED_ALPHA = 0.45f
     }
 }

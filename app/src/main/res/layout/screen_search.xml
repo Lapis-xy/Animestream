@@ -28,7 +28,8 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Glass search bar: tinted magnifier, clear button and gradient submit. -->
+        <!-- Fire TV glass search bar: searches while typing / on Enter+OK, so no separate
+             Cerca or clear button. A single wide text field is the only D-pad stop. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -39,9 +40,8 @@
             android:paddingRight="24dp">
 
             <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="44dp">
 
                 <EditText
                     android:id="@+id/etQuery"
@@ -55,7 +55,7 @@
                     android:inputType="text"
                     android:maxLines="1"
                     android:paddingLeft="46dp"
-                    android:paddingRight="48dp"
+                    android:paddingRight="18dp"
                     android:singleLine="true"
                     android:textColor="@color/text"
                     android:textColorHint="@color/muted"
@@ -69,40 +69,7 @@
                     android:contentDescription="@null"
                     android:src="@drawable/ic_search"
                     android:tint="#C1A8B1" />
-
-                <TextView
-                    android:id="@+id/btnClearSearch"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_gravity="end|center_vertical"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_row_arrow"
-                    android:clickable="true"
-                    android:contentDescription="Cancella ricerca"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:text="✕"
-                    android:textColor="@color/text_soft"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
             </FrameLayout>
-
-            <TextView
-                android:id="@+id/btnSearch"
-                style="@style/BtnPrimary"
-                android:layout_width="wrap_content"
-                android:layout_height="44dp"
-                android:layout_marginStart="12dp"
-                android:background="@drawable/bg_search_submit"
-                android:minHeight="44dp"
-                android:paddingLeft="20dp"
-                android:paddingTop="0dp"
-                android:paddingRight="20dp"
-                android:paddingBottom="0dp"
-                android:text="Cerca"
-                android:textSize="14sp"
-                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Filter chips -->
@@ -312,38 +279,17 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <LinearLayout
+            <!-- Fire TV: further result pages load automatically near the end of the grid. -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvResults"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="vertical">
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/rvResults"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:clipChildren="false"
-                    android:clipToPadding="false"
-                    android:paddingLeft="24dp"
-                    android:paddingTop="8dp"
-                    android:paddingRight="24dp"
-                    android:paddingBottom="20dp" />
-
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:paddingBottom="14dp">
-
-                    <TextView
-                        android:id="@+id/btnLoadMore"
-                        style="@style/BtnGhost"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center_horizontal"
-                        android:text="Carica altri risultati"
-                        android:visibility="gone" />
-                </FrameLayout>
-            </LinearLayout>
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingLeft="24dp"
+                android:paddingTop="8dp"
+                android:paddingRight="24dp"
+                android:paddingBottom="20dp" />
 
             <!-- Empty state: dashed glass card with pink mark and suggestion chips. -->
             <LinearLayout

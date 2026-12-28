@@ -3,6 +3,7 @@ package com.animestream.tv.ui
 import android.app.AlertDialog
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.recyclerview.widget.GridLayoutManager
 import com.animestream.tv.data.AnimeRecord
@@ -13,8 +14,11 @@ import com.animestream.tv.databinding.ScreenListBinding
 import com.animestream.tv.util.tvFocus
 
 /**
- * AnimeUnity-style "La mia lista" matching desktop 1.9.0: header summary, four clickable
- * stat cards, section title, category tabs, continue grid and status-badged saved grid.
+ * AnimeUnity-style "La mia lista" matching desktop 1.9.0 visually: header summary, four
+ * read-only stat cards, section title, category tabs, continue grid and status-badged
+ * saved grid. Fire TV navigation uses a single set of controls: the stat cards are not
+ * focusable (the category tabs switch the same tabs), and removal relies on long-press
+ * OK / Menu on a card instead of a duplicate remove-mode chip.
  */
 class ListScreen(private val activity: MainActivity) : Screen {
 
@@ -59,13 +63,6 @@ class ListScreen(private val activity: MainActivity) : Screen {
         ListControls.TAB_COMPLETED to b.tabCompleted,
     )
 
-    private val statsByKey: Map<String, View> get() = mapOf(
-        ListControls.TAB_CONTINUE to b.statCardContinue,
-        ListControls.TAB_WATCHING to b.statCardWatching,
-        ListControls.TAB_PLAN to b.statCardPlan,
-        ListControls.TAB_COMPLETED to b.statCardCompleted,
-    )
-
     init {
         // The rail takes the left 82dp: measure the remaining viewport like the desktop shell.
         val metrics = activity.resources.displayMetrics
@@ -84,24 +81,11 @@ class ListScreen(private val activity: MainActivity) : Screen {
         b.rvAnimeGrid.adapter = animeGridAdapter
         b.rvAnimeGrid.itemAnimator = null
 
+        applyTvMetrics()
+
         for ((key, chip) in tabsByKey) {
             chip.tvFocus(1.05f, false)
             chip.setOnClickListener { selectTab(key) }
-        }
-        for ((key, stat) in statsByKey) {
-            stat.tvFocus(1.04f, false)
-            stat.setOnClickListener { selectTab(key) }
-        }
-
-        b.btnListRemoveMode.tvFocus(1.05f, false)
-        b.btnListRemoveMode.setOnClickListener {
-            if (WatchStore.continueEntries().isEmpty()) {
-                continueAdapter.removeMode = false
-            } else {
-                continueAdapter.removeMode = !continueAdapter.removeMode
-            }
-            refresh()
-            if (b.btnListRemoveMode.visibility == View.VISIBLE) b.btnListRemoveMode.requestFocus()
         }
 
         b.btnListEmptyCta.tvFocus(1.04f, false)
@@ -110,10 +94,33 @@ class ListScreen(private val activity: MainActivity) : Screen {
         refresh()
     }
 
+    /**
+     * Fire TV outputs are commonly 540dp tall: trim the header/stats chrome there so the
+     * read-only counters and category tabs leave a useful slice of the grid on screen.
+     */
+    private fun applyTvMetrics() {
+        if (activity.resources.configuration.screenHeightDp >= 700) return
+        val density = activity.resources.displayMetrics.density
+        b.listHeader.setPadding(
+            b.listHeader.paddingLeft,
+            (14 * density).toInt(),
+            b.listHeader.paddingRight,
+            0,
+        )
+        (b.libraryStats.layoutParams as LinearLayout.LayoutParams).topMargin = (10 * density).toInt()
+        for (card in listOf(b.statCardContinue, b.statCardWatching, b.statCardPlan, b.statCardCompleted)) {
+            card.layoutParams = (card.layoutParams as LinearLayout.LayoutParams).apply {
+                height = (66 * density).toInt()
+            }
+        }
+        (b.listSectionHeader.layoutParams as LinearLayout.LayoutParams).topMargin = (12 * density).toInt()
+        (b.listTabsRow.layoutParams as LinearLayout.LayoutParams).topMargin = (8 * density).toInt()
+        (b.continueSubheadingRow.layoutParams as LinearLayout.LayoutParams).topMargin = (8 * density).toInt()
+    }
+
     private fun selectTab(key: String) {
         val tab = Tab.values().firstOrNull { it.key == key } ?: return
         currentTab = tab
-        if (tab != Tab.CONTINUE) continueAdapter.removeMode = false
         refresh()
     }
 
@@ -144,9 +151,6 @@ class ListScreen(private val activity: MainActivity) : Screen {
             chip.text = tabLabels[key]
             chip.isSelected = key == currentTab.key
         }
-        for ((key, stat) in statsByKey) {
-            stat.isSelected = key == currentTab.key
-        }
 
         val empty = ListControls.emptyCopy(currentTab.key)
         b.tvListEmptyMark.text = empty.mark
@@ -155,27 +159,17 @@ class ListScreen(private val activity: MainActivity) : Screen {
         b.btnListEmptyCta.text = empty.cta
 
         if (currentTab == Tab.CONTINUE) {
-            if (continueItems.isEmpty()) continueAdapter.removeMode = false
             b.continueSubheadingRow.visibility =
                 if (continueItems.isNotEmpty()) View.VISIBLE else View.GONE
             b.tvContinueCount.text = ListControls.continueSubheading(continueItems.size)
             b.rvContinueList.visibility = View.VISIBLE
             b.rvAnimeGrid.visibility = View.GONE
-            b.btnListRemoveMode.visibility =
-                if (continueItems.isNotEmpty()) View.VISIBLE else View.GONE
-            b.btnListRemoveMode.isSelected = continueAdapter.removeMode
-            b.btnListRemoveMode.text = if (continueAdapter.removeMode) "Fine" else "Rimuovi"
-            b.tvListHint.text = if (continueAdapter.removeMode) {
-                "OK: rimuovi subito  ·  premi «Fine» per uscire"
-            } else {
-                "OK: riprendi  ·  «Rimuovi» o tieni premuto OK per eliminare"
-            }
+            b.tvListHint.text = "OK: riprendi  ·  tieni premuto OK: elimina"
             continueAdapter.submit(continueItems)
             val isEmpty = continueItems.isEmpty()
             b.rvContinueList.visibility = if (isEmpty) View.GONE else View.VISIBLE
             b.listEmpty.visibility = if (isEmpty) View.VISIBLE else View.GONE
         } else {
-            b.btnListRemoveMode.visibility = View.GONE
             b.continueSubheadingRow.visibility = View.GONE
             b.rvContinueList.visibility = View.GONE
             b.rvAnimeGrid.visibility = View.VISIBLE

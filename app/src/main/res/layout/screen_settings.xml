@@ -43,14 +43,14 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <!-- Circular profile avatar (clickable to add/change image) -->
+                <!-- Circular profile avatar preview; "Immagine profilo" opens the picker. -->
                 <FrameLayout
                     android:id="@+id/btnAvatarFrame"
                     android:layout_width="64dp"
                     android:layout_height="64dp"
                     android:background="@drawable/bg_avatar_focus"
-                    android:clickable="true"
-                    android:focusable="true"
+                    android:clickable="false"
+                    android:focusable="false"
                     android:padding="3dp">
 
                     <TextView

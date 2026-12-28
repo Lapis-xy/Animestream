@@ -28,9 +28,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * Search + browse grid matching desktop 1.9.0: 250ms debounced query, clear button, advanced
- * genre/year/studio filters with sorting, deduped paging, "Carica altri risultati", and the
- * suggestion empty state. Query/filter state lives here and survives tab switches.
+ * Search + browse grid matching desktop 1.9.0 visually, streamlined for Fire TV: the query
+ * field searches on its own (250ms debounce, Enter/OK submits immediately), there are no
+ * separate Cerca/clear buttons, and further pages load automatically while scrolling so the
+ * "Carica altri risultati" button is not needed. Advanced genre/year/studio filters with
+ * sorting and the suggestion empty state remain. Query/filter state lives here and survives
+ * tab switches.
  */
 class SearchScreen(private val activity: MainActivity) : Screen {
 
@@ -78,9 +81,7 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         b.rvResults.adapter = adapter
         b.rvResults.itemAnimator = null
 
-        b.btnSearch.tvFocus(1.05f, false)
-        b.btnClearSearch.tvFocus(1.06f, false)
-        listOf(b.chipAll, b.chipDub, b.chipSub, b.btnAdvancedFilters, b.btnResetFilters, b.btnLoadMore)
+        listOf(b.chipAll, b.chipDub, b.chipSub, b.btnAdvancedFilters, b.btnResetFilters)
             .forEach { it.tvFocus(1.05f, false) }
         b.chipAll.isSelected = true
 
@@ -99,13 +100,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         }
         populateInitialSpinners()
 
-        b.btnSearch.setOnClickListener { doSearch() }
-        b.btnClearSearch.setOnClickListener {
-            setQueryText("")
-            syncClearButton()
-            b.etQuery.requestFocus()
-            scheduleSearch()
-        }
         b.etQuery.addTextChangedListener(queryWatcher)
         b.etQuery.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
@@ -136,7 +130,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         b.chipSub.setOnClickListener { setFilter(SearchFilter.SUB) }
         b.btnAdvancedFilters.setOnClickListener { toggleAdvancedPanel() }
         b.btnResetFilters.setOnClickListener { resetAdvancedFilters() }
-        b.btnLoadMore.setOnClickListener { loadNextPage() }
         b.tvStatus.setOnClickListener { retryAction?.invoke() }
 
         b.rvResults.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -331,11 +324,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
         }
     }
 
-    private fun syncClearButton() {
-        b.btnClearSearch.visibility =
-            if (b.etQuery.text.isNullOrEmpty()) View.GONE else View.VISIBLE
-    }
-
     private fun setStatusAction(action: (() -> Unit)?) {
         retryAction = action
         b.tvStatus.isFocusable = action != null
@@ -376,7 +364,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
     private fun scheduleSearch() {
         b.etQuery.removeCallbacks(searchDelayRunnable)
         searchToken++
-        syncClearButton()
         b.tvStatus.visibility = View.VISIBLE
         b.tvStatus.text = "Ricerca in corso…"
         setStatusAction(null)
@@ -393,8 +380,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
             b.tvEmptyTitle.text = SearchControls.emptyHeading(items.isNotEmpty())
             b.tvEmptySubtitle.text = SearchControls.EMPTY_SUBTITLE
         }
-        b.btnLoadMore.visibility =
-            if (hasSearchResult && currentPage < lastPage) View.VISIBLE else View.GONE
     }
 
     private fun updateStatus() {
@@ -504,7 +489,6 @@ class SearchScreen(private val activity: MainActivity) : Screen {
     }
 
     override fun onShown() {
-        syncClearButton()
         if (!loadedOnce) {
             loadedOnce = true
             doSearch()

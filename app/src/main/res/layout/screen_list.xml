@@ -28,64 +28,47 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Library header: eyebrow, title, summary and remove-mode action -->
+        <!-- Library header: eyebrow, title and summary (removal is via long-press OK). -->
         <LinearLayout
+            android:id="@+id/listHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:paddingLeft="40dp"
             android:paddingTop="32dp"
             android:paddingRight="40dp">
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:letterSpacing="0.14"
-                    android:text="ANIMESTREAM · LA TUA RACCOLTA"
-                    android:textColor="#C1A8B1"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:fontFamily="sans-serif"
-                    android:letterSpacing="-0.04"
-                    android:text="La mia lista"
-                    android:textColor="@color/text"
-                    android:textSize="32sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvListSummary"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:textColor="#C2C3CA"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
             <TextView
-                android:id="@+id/btnListRemoveMode"
-                style="@style/Chip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_library_tab"
-                android:text="Rimuovi"
-                android:textSize="12sp"
-                android:visibility="gone" />
+                android:fontFamily="monospace"
+                android:letterSpacing="0.14"
+                android:text="ANIMESTREAM · LA TUA RACCOLTA"
+                android:textColor="#C1A8B1"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:fontFamily="sans-serif"
+                android:letterSpacing="-0.04"
+                android:text="La mia lista"
+                android:textColor="@color/text"
+                android:textSize="32sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvListSummary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:textColor="#C2C3CA"
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Four clickable stat cards -->
+        <!-- Four read-only stat cards: the category tabs below are the single D-pad stops. -->
         <LinearLayout
             android:id="@+id/libraryStats"
             android:layout_width="match_parent"
@@ -101,8 +84,8 @@
                 android:layout_height="88dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_stat_card"
-                android:clickable="true"
-                android:focusable="true"
+                android:clickable="false"
+                android:focusable="false"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingLeft="17dp"
@@ -164,8 +147,8 @@
                 android:layout_marginStart="13dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_stat_card"
-                android:clickable="true"
-                android:focusable="true"
+                android:clickable="false"
+                android:focusable="false"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingLeft="17dp"
@@ -227,8 +210,8 @@
                 android:layout_marginStart="13dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_stat_card"
-                android:clickable="true"
-                android:focusable="true"
+                android:clickable="false"
+                android:focusable="false"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingLeft="17dp"
@@ -290,8 +273,8 @@
                 android:layout_marginStart="13dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_stat_card"
-                android:clickable="true"
-                android:focusable="true"
+                android:clickable="false"
+                android:focusable="false"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingLeft="17dp"
@@ -349,6 +332,7 @@
 
         <!-- Section heading + category tabs -->
         <LinearLayout
+            android:id="@+id/listSectionHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="25dp"
@@ -398,6 +382,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/listTabsRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"

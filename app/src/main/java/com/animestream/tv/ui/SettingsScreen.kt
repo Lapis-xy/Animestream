@@ -87,8 +87,8 @@ class SettingsScreen(private val activity: MainActivity) : Screen {
             refreshSkipChips()
         }
 
-        b.btnAvatarFrame.tvFocus(1.06f, false)
-        b.btnAvatarFrame.setOnClickListener { openAvatarDialog() }
+        // Fire TV: the avatar frame is only a preview; the "Immagine profilo" button is the
+        // single D-pad stop that opens the avatar picker (no duplicate control).
         b.btnEditAvatar.tvFocus(1.04f, false)
         b.btnEditAvatar.setOnClickListener { openAvatarDialog() }
 
