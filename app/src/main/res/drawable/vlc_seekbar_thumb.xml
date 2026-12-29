@@ -17,9 +17,11 @@
             <stroke android:width="2dp" android:color="#FFFFFF" />
         </shape>
     </item>
+    <!-- Same intrinsic size as the focused/pressed states: a larger focused thumb would
+         otherwise shrink the SeekBar track and make the episode bar jump/squeeze on focus. -->
     <item>
         <shape android:shape="oval">
-            <size android:width="14dp" android:height="14dp" />
+            <size android:width="22dp" android:height="22dp" />
             <gradient
                 android:angle="0"
                 android:startColor="#F22958"

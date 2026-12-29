@@ -4,18 +4,16 @@ import android.graphics.Color
 import android.view.View
 
 /**
- * TV focus feedback: a small scale-up and elevation while focused, back to normal when
- * focus leaves. The colour/border change itself comes from each view's background or
- * text-colour selector.
+ * TV focus feedback. Views intentionally do not zoom/scale on focus: on Fire TV a scaled
+ * tile or button makes its focus border bleed outside the original bounds and get clipped
+ * ("eaten") by the grid/row edges. Focus stays crisp and stable through each view's
+ * background/text colour selector, with optional elevation for cards.
+ *
+ * The legacy [scale] parameter is kept so existing call sites stay source-compatible.
  */
+@Suppress("UNUSED_PARAMETER")
 fun View.tvFocus(scale: Float = 1.06f, elevate: Boolean = true) {
     setOnFocusChangeListener { v, hasFocus ->
-        v.animate().cancel()
-        v.animate()
-            .scaleX(if (hasFocus) scale else 1f)
-            .scaleY(if (hasFocus) scale else 1f)
-            .setDuration(110)
-            .start()
         if (elevate) {
             v.elevation = if (hasFocus) 10f * v.resources.displayMetrics.density else 0f
         }
